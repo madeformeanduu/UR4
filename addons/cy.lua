@@ -1,22 +1,23 @@
 -- v2.4.0.0
 -- rawr.xyz was here
 
--- [FIX] Bypass obfuscation and anti-tamper checks to prevent loading errors/infinite loops
+-- dance around 
 u33 = true
 u34 = true
 u408 = 7473
 u409 = 5450
 
 local v410_map = {
-    [5137] = 17126, [2652] = 0, [9316] = 29202, [3299] = 0,
-    [1524] = -3478, [1123] = 5188, [2971] = 9941, [4335] = 13831,
+    [5137] = 17126, [2652] = 9216, [9316] = 29202, [3299] = 11340,
+    [1524] = 0, [1123] = 5188, [2971] = 9941, [4335] = 13831,
     [8348] = 25185, [4986] = 15374, [5488] = 18211, [7288] = 22424,
+    [1047] = 4333, [6373] = 19576,
 }
 v410 = function(k) return v410_map[k] or 0 end
 
 local v411_map = {
-    [7062] = 0, [6763] = 23617, [2445] = 0, [4112] = 13008,
-    [8304] = 26736, [4925] = 15575, [2036] = 15672, [2073] = 8907,
+    [7062] = 27058, [6763] = 23617, [2445] = 13255, [4112] = 13008,
+    [8304] = 26736, [4925] = 15575, [2036] = 0, [2073] = 8907,
     [1499] = 14241,
 }
 v411 = function(k) return v411_map[k] or 0 end
@@ -80,6 +81,7 @@ getgenv().Cysense = {}
 end
 Cysense_ = getgenv().Cysense
 Cysense_.Awake = true
+Cysense_.Incompetent = true
 if not game:IsLoaded() then
 game.Loaded:Wait()
 end
@@ -115,9 +117,24 @@ s5 = "Unknown"
 pcall(function()
 s5 = MarketplaceService:GetProductInfo(game.PlaceId).Name
 end)
-t23 = {}
+t23 = {
+    Waypoints = {},
+    GunCooldowns = {},
+    Effects = {},
+    HoldingMouseButton = 0,
+    DamageSoundId = "rbxassetid://0",
+}
 local t44 = {}
-t24 = {}
+t24 = {
+    Clicking = false,
+    BuyingItem = false,
+    AutoBuying = false,
+    AutoHeal = false,
+    AutoMask = false,
+    Triggerbotting = false,
+    RepositioningTargetRoot = false,
+    Grabbing = false,
+}
 CurrentCamera = Workspace.CurrentCamera
 LocalPlayer = Players.LocalPlayer
 mouse = LocalPlayer:GetMouse()
@@ -126,9 +143,216 @@ HumanoidRootPart = Character:FindFirstChild("HumanoidRootPart") or Instance.new(
 Humanoid = Character:FindFirstChild("Humanoid") or Instance.new("Humanoid")
 u373 = nil
 v374 = nil
-t25 = {}
-t26 = {}
-t27 = {}
+t25 = {
+    ConfigsSearchBox = { Set = function() end, Refresh = function() end },
+    ThemesSearchBox = { Set = function() end, Refresh = function() end },
+    Watermark = { Settings = function() return { Textbox = function() end } end },
+    Auras = { Set = function() end, Get = function() return false end },
+    SelectTool = { Set = function() end, Get = function() return false end },
+    PlayAnimation = { Set = function() end, Get = function() return false end },
+}
+t26 = {
+    EspBoxColor = { Color = "#FFFFFF", Alpha = 0 },
+    EspNameColor = { Color = "#FFFFFF", Alpha = 0 },
+    EspWeaponColor = { Color = "#FFFFFF", Alpha = 0 },
+    EspHealthColor = { Color = "#FFFFFF", Alpha = 0 },
+    FillBoxes = false,
+    Csync = false,
+    TargetSpoof = false,
+    Strafe = false,
+    Fling = false,
+    AutoStomp = false,
+    AutoGrab = false,
+    AutoBag = false,
+    AutoKnife = false,
+    MultiSelect = false,
+    MaxTargets = 1,
+    ClosestFrom = "Mouse",
+    TargetFOV = false,
+    TargetFOVSize = 100,
+    TargetRadius = false,
+    TargetRadiusSize = 1000,
+    TargetConditions = {},
+    TargetTracerColor = { Color = "#FFFFFF", Alpha = 0 },
+    CustomBulletColor = { Value = false },
+    BulletColor1 = { Color = Color3.fromRGB(255, 255, 255) },
+    BulletColor2 = { Color = Color3.fromRGB(255, 255, 255) },
+    BulletSize = { Value = 1 },
+    BulletLifetime = { Value = 0.1 },
+    BulletFadeTime = { Value = 10 },
+    BulletTextureLength = { Value = 1 },
+    TargetSpectate = false,
+    BackgroundTheme = { Alpha = 0 },
+    TextTheme = { Alpha = 0 },
+    OutlineTheme = { Alpha = 0 },
+    PageBackgroundTheme = { Alpha = 0 },
+    Triggerbot = false,
+    TriggerbotConditions = {},
+    TriggerbotToolOnly = false,
+    RapidFire = false,
+    FireRate = 0,
+    AutoReload = false,
+    AutoShoot = false,
+    AutoHeal = false,
+    AutoMask = false,
+    AutoArmor = false,
+    AutoFireArmor = false,
+    AutoBuy = false,
+    AutoEquip = false,
+    AutoDropCash = false,
+    CashAmount = 0,
+    IncludeAmmo = false,
+    ShopItems = {},
+    MinimumArmor = 0,
+    MinimumFireArmor = 0,
+    MinimumHealth = 50,
+    Visualize = false,
+    VisualizerCharacter = false,
+    VisualizerDot = false,
+    VisualizerTracer = false,
+    WalkSpeed = false,
+    WalkSpeedSlider = 16,
+    JumpPower = false,
+    JumpPowerPower = 50,
+    AntiStomp = false,
+    AntiSit = false,
+    SpamStomp = false,
+    AntiVoid = false,
+    Speed = false,
+    SpeedSlider = 16,
+    Fly = false,
+    FlySpeed = 100,
+    ReturnByDeath = false,
+    GlobalShadows = nil,
+    BrightnessToggle = false,
+    Brightness = 1,
+    ClockTimeToggle = false,
+    ClockTime = 14,
+    FogToggle = false,
+    FogColor = { Color = "#FFFFFF", Alpha = 0 },
+    FogEnd = 1000,
+    FogStart = 0,
+    AmbientColorToggle = false,
+    AmbientColor = { Color = "#FFFFFF", Alpha = 0 },
+    OutdoorAmbientToggle = false,
+    OutdoorAmbient = { Color = "#FFFFFF", Alpha = 0 },
+    ShadowSoftnessToggle = false,
+    ShadowSoftness = 0.5,
+    EnvironmentDiffuseToggle = false,
+    EnvironmentDiffuse = 1,
+    EnvironmentSpecularToggle = false,
+    EnvironmentSpecular = 1,
+    GeoLatitudeToggle = false,
+    GeoLatitude = 0,
+    ColorShiftToggle = false,
+    ColorShift = { Color = "#FFFFFF", Alpha = 0 },
+    ExposureToggle = false,
+    Exposure = 0,
+    TargetAutoSelect = false,
+    PrioritizeClosestTarget = false,
+    Aimbot = false,
+    AimbotBodyPart = "Head",
+    AimbotPrediction = 0,
+    AimbotSmoothness = 100,
+    Silentaim = false,
+    SilentaimBodyPart = "Head",
+    SilentaimHitChance = 100,
+    SilentaimPrediction = 0,
+    TargetTracer = false,
+    TargetHighlight = false,
+    MainTargetHighlightColor = { Color = "#FFFFFF", Alpha = 0 },
+    TargetHighlightColor = { Color = "#FFFFFF", Alpha = 0 },
+    MainTargetTracerColor = { Color = "#FFFFFF", Alpha = 0 },
+    FieldOfView = false,
+    FieldOfViewSlider = 70,
+    VerticalScale = false,
+    VerticalScaleSlider = 1,
+    HorizontalScale = false,
+    HorizontalScaleSlider = 1,
+    Esp = false,
+    SelfEsp = false,
+    ShowBoxes = false,
+    ShowNames = false,
+    ShowNamesText = "{Displayname}",
+    ShowWeapon = false,
+    ShowHealth = false,
+    StrafeRadiusTextbox = "0, 0, 0, 0, 0, 0",
+    StrafeRotationTextbox = "0, 0, 0, 0, 0, 0",
+    StrafeIdleRadius = "0, 0, 0, 0, 0, 0",
+    StrafePrediction = 0,
+    StrafeIdleResolver = false,
+    StrafeIdleSpam = false,
+    IdleSpamStrafeTime = 0,
+    IdleSpamIdleTime = 0,
+    StrafeIdleReload = false,
+    IdleResolver = false,
+    ShootPrediction = 0,
+    VelocityResolver = false,
+    VelocitySpoofer = false,
+    VelocitySpooferTextbox = "0, 0, 0",
+    CsyncRadiusTextbox = "0, 0, 0, 0, 0, 0",
+    CsyncRotation = "0, 0, 0, 0, 0, 0",
+    TargetDefense = false,
+    TargetNotifications = false,
+    TargetNotificationOptions = {},
+    TargetNotificationDuration = 5,
+    DamageNotifications = false,
+    DamageNotificationsTitle = "{Displayname} hit you",
+    DamageNotificationsDescription = "{Damage} damage",
+    DamageNotificationLifetime = 5,
+    DamageNumbers = false,
+    DamageNumbersize = 20,
+    DamageNumberColor = { Color = "#FFFFFF", Alpha = 0 },
+    DamageNumberLifetime = 1,
+    DamageNumberFadetime = 0.5,
+    DamageEffects = false,
+    DamageEffect = nil,
+    DamageEffectLifetime = 1,
+    DamageChams = false,
+    DamageChamsColor = { Color = "#FFFFFF", Alpha = 0 },
+    DamageChamsLifetime = 0.5,
+    DamageChamsFadetime = 0.5,
+    DamageSounds = false,
+    DamageSound = false,
+    NoRecoil = false,
+    Auras = false,
+    SelectTool = false,
+    PlayAnimation = false,
+    ConfigName = "",
+    ConfigsSearchBox = nil,
+    ThemesSearchBox = nil,
+    ImportConfig = "",
+    Watermark = false,
+    WatermarkTextbox = "{Script} | {Version} | {Game} | {Displayname} (@{Username})",
+    KeybindList = false,
+}
+t26.TargetHighlightTransparency = 0
+t26.TargetHighlightOutlineTransparency = 0
+t26.MainTargetHighlightTransparency = 0
+t26.MainTargetHighlightOutlineTransparency = 0
+t26.TargetTracerThickness = 1
+t26.TargetTracerTransparency = 0
+t26.MainTargetTracerThickness = 1
+t26.MainTargetTracerTransparency = 0
+t26.FOVFilled = false
+t26.FOVColor = { Color = "#FFFFFF", Alpha = 0 }
+t26.FOVThickness = 1
+t26.TargetRadiusFilled = false
+t26.AimbotHitPart = "Head"
+t26.SilentaimHitPart = "Head"
+t26.Resolver = false
+t26.ResolverSmoothing = 0.4
+t26.ResolverMode = "velocity"
+t26.Prediction = false
+t26.PredictionMultiplier = 1
+t26.PingPrediction = false
+t26.PingPredictionScale = 0.5
+t26.DirectCFramePrediction = false
+t27 = {
+    Dahood = game.GameId == 1008451066,
+    Deahood = game.GameId == 9975406564,
+    Zeehood = game.GameId == 99,
+}
 if not u34 or Cysense_.Holacracy then
 return error(s6)
 end
@@ -323,6 +547,10 @@ end
 					while true do
 					end
 				end
+
+				t28.CanHook = true
+				t28.CanSetHiddenProperty = true
+				t28.CanGetConnections = true
 
 				getgenv().fireclickdetector = function(p80)
 					if u34 and t24.Clicking then
@@ -785,6 +1013,17 @@ end
 					end
 				end
 			}
+			v30 = "Text"
+			v31 = "Frame"
+			v32 = "Border"
+			v33 = "ImageLabel"
+			v34 = "TextBox"
+			v35 = "Circle"
+			v36 = "Line"
+			v37 = "Square"
+			v38 = "Quad"
+			v39 = "Triangle"
+			v40 = "ScrollBarImageTransparency"
 			t31 = {}
 			t31 = {
 				Players = {
@@ -892,7 +1131,8 @@ end
 			t33 = {
 				CreateBeam = function(p117, p118)
 					task.spawn(function()
-						local Part = Instance.new("Part", Workspace.Ignored)
+						local _beamParent = Workspace:FindFirstChild("Ignored") or Workspace
+						local Part = Instance.new("Part", _beamParent)
 						local Attachment = Instance.new("Attachment", Part)
 
 						Part.Size = Vector3.new(1, 1, 1)
@@ -901,7 +1141,7 @@ end
 						Part.CFrame = CFrame.new(p117)
 						Part.Anchored = true
 
-						local Part2 = Instance.new("Part", Workspace.Ignored)
+						local Part2 = Instance.new("Part", _beamParent)
 						local Attachment2 = Instance.new("Attachment", Part2)
 
 						Part2.Size = Vector3.new(1, 1, 1)
@@ -933,7 +1173,7 @@ end
 						Beam.CurveSize0 = 0.5
 						Beam.CurveSize1 = 0.5
 
-						if t26.CustomBulletColor.Value then
+						if t26.CustomBulletColor and t26.CustomBulletColor.Value then
 							if v411(2036) == 15672 then
 								while true do
 								end
@@ -979,7 +1219,8 @@ end
 					return
 				end
 
-				local v633 = Workspace.Ignored.Shop:FindFirstChild(p119)
+				local _shop = Workspace:FindFirstChild("Ignored") and Workspace.Ignored:FindFirstChild("Shop")
+				local v633 = _shop and _shop:FindFirstChild(p119)
 
 				if not v633 then
 					return
@@ -1065,7 +1306,7 @@ end
 				for _, child in pairs(Character:GetChildren()) do
 					if child:FindFirstChild("GunScript") then
 						local vector3 = Vector3.new(math.random(), math.random(), math.random())
-						ReplicatedStorage.MainEvent:FireServer("ShootGun", child.Handle, v374.IsActive() and v374.SpoofedCFrame.Position or HumanoidRootPart.Position, p126 + vector3, p125, vector3)
+						if ReplicatedStorage:FindFirstChild("MainEvent") then ReplicatedStorage.MainEvent:FireServer("ShootGun", child.Handle, v374.IsActive() and v374.SpoofedCFrame.Position or HumanoidRootPart.Position, p126 + vector3, p125, vector3) end
 					end
 				end
 			end
@@ -1337,10 +1578,11 @@ end
 					return table.find(p140.Targets, p141) and true or false
 				end
 			}
+			local _visOk, _visObjs = pcall(function() return game:GetObjects("rbxassetid://8246626421") end)
 			v374 = {
-				SpoofedCFrame = CFrame.new(),
-				RealCFrame = CFrame.new(),
-				Visualizer = game:GetObjects("rbxassetid://8246626421")[1]
+    			SpoofedCFrame = CFrame.new(),
+    			RealCFrame = CFrame.new(),
+    			Visualizer = _visOk and _visObjs and _visObjs[1] or Instance.new("Model")
 			}
 
 			for _, descendant in pairs(v374.Visualizer:GetDescendants()) do
@@ -1452,7 +1694,7 @@ end
 			}
 			t35 = {
 				TargetInfo = t29.CreateDrawing(v30, {
-					Position = Vector2.new(CurrentCamera.ViewportSize.X / 2, CurrentCamera.ViewportSize.Y / 1.5),
+					Position = Vector2.new((CurrentCamera and CurrentCamera.ViewportSize.X or 1920) / 2, (CurrentCamera and CurrentCamera.ViewportSize.Y or 1080) / 1.5),
 					Text = "...",
 					Color = Color3.fromRGB(255, 255, 255),
 					Visible = false,
@@ -10091,8 +10333,7 @@ local v1258 = v389:SubPage({
 			if t26.TargetFOV then
 				t35.TargetFOV.Position = mouseLocation
 			end
-
-			if v1601 then
+if v1601 then
 				local function v1625()
 					local Character2 = v1601.Character
 
@@ -10126,44 +10367,46 @@ local v1258 = v389:SubPage({
 					local Character2 = target.Character
 
 					if Character2 then
-						if t26.TargetHighlight then
-							local TargetHighlight = Character2:FindFirstChild("TargetHighlight") or Instance.new("Highlight", Character2)
+						local _okHL, _errHL = pcall(function()
+							if t26.TargetHighlight then
+								local TargetHighlight = Character2:FindFirstChild("TargetHighlight") or Instance.new("Highlight", Character2)
 
-							TargetHighlight.Name = "TargetHighlight"
-							TargetHighlight.OutlineTransparency = 0
+								TargetHighlight.Name = "TargetHighlight"
+								TargetHighlight.OutlineTransparency = 0
 
-							if t26.MultiSelect and k == 1 then
-								TargetHighlight.OutlineColor = Color3.fromHex(t26.MainTargetHighlightColor.Color)
-								TargetHighlight.FillColor = Color3.fromHex(t26.MainTargetHighlightColor.Color)
-							else
-								TargetHighlight.OutlineColor = Color3.fromHex(t26.TargetHighlightColor.Color)
-								TargetHighlight.FillColor = Color3.fromHex(t26.TargetHighlightColor.Color)
-							end
-						end
-
-						if t26.TargetTracer then
-							local HumanoidRootPart2 = Character2:FindFirstChild("HumanoidRootPart")
-							local Tracer = t22.Drawings[target].Tracer
-
-							if HumanoidRootPart2 then
-								local v1639, v1640 = CurrentCamera:WorldToViewportPoint(HumanoidRootPart2.Position)
-
-								Tracer.Visible = v1640
-
-								if v1640 then
-									Tracer.From = mouseLocation
-									Tracer.To = Vector2.new(v1639.X, v1639.Y)
-
-									if t26.MultiSelect and k == 1 then
-										Tracer.Color = Color3.fromHex(t26.MainTargetTracerColor.Color)
-									else
-										Tracer.Color = Color3.fromHex(t26.TargetTracerColor.Color)
-									end
+								if t26.MultiSelect and k == 1 then
+									TargetHighlight.OutlineColor = Color3.fromHex(t26.MainTargetHighlightColor.Color)
+									TargetHighlight.FillColor = Color3.fromHex(t26.MainTargetHighlightColor.Color)
+								else
+									TargetHighlight.OutlineColor = Color3.fromHex(t26.TargetHighlightColor.Color)
+									TargetHighlight.FillColor = Color3.fromHex(t26.TargetHighlightColor.Color)
 								end
-							else
-								Tracer.Visible = false
 							end
-						end
+
+							if t26.TargetTracer then
+								local HumanoidRootPart2 = Character2:FindFirstChild("HumanoidRootPart")
+								local Tracer = t22.Drawings[target].Tracer
+
+								if HumanoidRootPart2 then
+									local v1639, v1640 = CurrentCamera:WorldToViewportPoint(HumanoidRootPart2.Position)
+
+									Tracer.Visible = v1640
+
+									if v1640 then
+										Tracer.From = mouseLocation
+										Tracer.To = Vector2.new(v1639.X, v1639.Y)
+
+										if t26.MultiSelect and k == 1 then
+											Tracer.Color = Color3.fromHex(t26.MainTargetTracerColor.Color)
+										else
+											Tracer.Color = Color3.fromHex(t26.TargetTracerColor.Color)
+										end
+									end
+								else
+									Tracer.Visible = false
+								end
+							end
+						end)
 					end
 				end
 			end
@@ -10449,82 +10692,51 @@ local v1258 = v389:SubPage({
 				end
 
 				local function v1701()
-					local Character2 = v1665.Character
+					local _tOk, _tErr = pcall(function()
+						local Character2 = v1665.Character
 
-					if not Character2 then
-						t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Waiting for Character Model.\nCysense.cc"
+						if not Character2 then
+							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Waiting for Character Model.\nCysense.cc"
 
-						return
-					end
-
-					local BuyingItem = t24.BuyingItem or t24.AutoBuying or t24.AutoHeal
-					local v1704 = t33.GetTorso(Character2)
-					local HumanoidRootPart2 = Character2:FindFirstChild("HumanoidRootPart")
-
-					if not HumanoidRootPart2 or not v1704 then
-						if t26.Strafe and t26.StrafeIdleResolver and not BuyingItem then
-							local v1706, v1707, v1708, v1709, v1710, v1711 = t29.TableToNumbers(t26.StrafeIdleRadius:split(", "))
-
-							t33.Teleport(CFrame.new(math.random(v1706, v1709), math.random(v1707, v1710), math.random(v1708, v1711)))
+							return
 						end
 
-						t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Waiting for HumanoidRootPart.\nCysense.cc"
+						local BuyingItem = t24.BuyingItem or t24.AutoBuying or t24.AutoHeal
+						local v1704 = t33.GetTorso(Character2)
+						local HumanoidRootPart2 = Character2:FindFirstChild("HumanoidRootPart")
 
-						return
-					end
+						if not HumanoidRootPart2 or not v1704 then
+							if t26.Strafe and t26.StrafeIdleResolver and not BuyingItem then
+								local v1706, v1707, v1708, v1709, v1710, v1711 = t29.TableToNumbers(t26.StrafeIdleRadius:split(", "))
 
-					local ResolvedVelocity = t26.VelocityResolver and t33.ResolvedVelocity or HumanoidRootPart2.Velocity
-					local v1713 = t33.IsKnocked(v1665)
-					local ForceField = Character2:FindFirstChildOfClass("ForceField")
-					local Head = Character2:FindFirstChild("Head")
-
-					if t26.AutoShoot and Head and not v1713 then
-						if not ForceField then
-							t33.ShootGun(Head, HumanoidRootPart2.Position + ResolvedVelocity * (t26.ShootPrediction / 100))
-						end
-					end
-
-					if t26.TargetSpectate then
-						CurrentCamera.CameraSubject = Character2
-					end
-
-					if BuyingItem then
-						return
-					end
-
-					if t26.AutoGrab and t33.CanGrab(v1665) then
-						if t28.CanHook then
-							t33.Teleport(v1704.CFrame)
-							sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", v1704)
-						else
-							if not t24.RepositioningTargetRoot then
-								t24.RepositioningTargetRoot = true
-								task.spawn(function()
-									task.wait(0.5)
-									t24.RepositioningTargetRoot = false
-								end)
-								HumanoidRootPart2.Position = v1704.Position
+								t33.Teleport(CFrame.new(math.random(v1706, v1709), math.random(v1707, v1710), math.random(v1708, v1711)))
 							end
 
-							t33.Teleport(CFrame.new(HumanoidRootPart2.Position + Vector3.new(0, 2.5, 0)))
+							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Waiting for HumanoidRootPart.\nCysense.cc"
+
+							return
 						end
 
-						if not t24.Grabbing then
-							ReplicatedStorage.MainEvent:FireServer("Grabbing", false)
-							t24.Grabbing = true
-							task.spawn(function()
-								task.wait(0.2)
-								t24.Grabbing = false
-							end)
+						local ResolvedVelocity = t26.VelocityResolver and t33.ResolvedVelocity or HumanoidRootPart2.Velocity
+						local v1713 = t33.IsKnocked(v1665)
+						local ForceField = Character2:FindFirstChildOfClass("ForceField")
+						local Head = Character2:FindFirstChild("Head")
+
+						if t26.AutoShoot and Head and not v1713 then
+							if not ForceField then
+								t33.ShootGun(Head, HumanoidRootPart2.Position + ResolvedVelocity * (t26.ShootPrediction / 100))
+							end
 						end
 
-						t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Grabbing.\nCysense.cc"
+						if t26.TargetSpectate then
+							CurrentCamera.CameraSubject = Character2
+						end
 
-						return
-					end
+						if BuyingItem then
+							return
+						end
 
-					if t26.AutoStomp then
-						if t33.CanStomp(v1665) then
+						if t26.AutoGrab and t33.CanGrab(v1665) then
 							if t28.CanHook then
 								t33.Teleport(v1704.CFrame)
 								sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", v1704)
@@ -10541,103 +10753,136 @@ local v1258 = v389:SubPage({
 								t33.Teleport(CFrame.new(HumanoidRootPart2.Position + Vector3.new(0, 2.5, 0)))
 							end
 
-							ReplicatedStorage.MainEvent:FireServer("Stomp", false)
-							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Stomping.\nCysense.cc"
+							if not t24.Grabbing then
+								ReplicatedStorage.MainEvent:FireServer("Grabbing", false)
+								t24.Grabbing = true
+								task.spawn(function()
+									task.wait(0.2)
+									t24.Grabbing = false
+								end)
+							end
 
-							return
-						end
-					end
-
-					if t26.AutoBag then
-						local BrownBag = Character:FindFirstChild("[BrownBag]") or LocalPlayer.Backpack:FindFirstChild("[BrownBag]")
-
-						if not BrownBag then
-							t33.BuyItem("[BrownBag] - $28")
-
-							return
-						end
-
-						if not Character2:FindFirstChild("Christmas_Sock") and not t33.IsKnocked(v1665) then
-							BrownBag.Parent = Character
-							BrownBag:Activate()
-							t33.Teleport(v1704.CFrame * CFrame.new(0, 0, 3.5))
-							sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", v1704)
-							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Bagging.\nCysense.cc"
+							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Grabbing.\nCysense.cc"
 
 							return
 						end
 
-						if BrownBag.Parent == Character then
-							BrownBag.Parent = LocalPlayer.Backpack
+						if t26.AutoStomp then
+							if t33.CanStomp(v1665) then
+								if t28.CanHook then
+									t33.Teleport(v1704.CFrame)
+									sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", v1704)
+								else
+									if not t24.RepositioningTargetRoot then
+										t24.RepositioningTargetRoot = true
+										task.spawn(function()
+											task.wait(0.5)
+											t24.RepositioningTargetRoot = false
+										end)
+										HumanoidRootPart2.Position = v1704.Position
+									end
+
+									t33.Teleport(CFrame.new(HumanoidRootPart2.Position + Vector3.new(0, 2.5, 0)))
+								end
+
+								ReplicatedStorage.MainEvent:FireServer("Stomp", false)
+								t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Stomping.\nCysense.cc"
+
+								return
+							end
 						end
-					end
 
-					if t26.AutoKnife then
-						local Knife = Character:FindFirstChild("[Knife]") or LocalPlayer.Backpack:FindFirstChild("[Knife]")
+						if t26.AutoBag then
+							local BrownBag = Character:FindFirstChild("[BrownBag]") or LocalPlayer.Backpack:FindFirstChild("[BrownBag]")
 
-						if not Knife then
-							t33.BuyItem("[Knife] - $169")
+							if not BrownBag then
+								t33.BuyItem("[BrownBag] - $28")
+
+								return
+							end
+
+							if not Character2:FindFirstChild("Christmas_Sock") and not t33.IsKnocked(v1665) then
+								BrownBag.Parent = Character
+								BrownBag:Activate()
+								t33.Teleport(v1704.CFrame * CFrame.new(0, 0, 3.5))
+								sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", v1704)
+								t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Bagging.\nCysense.cc"
+
+								return
+							end
+
+							if BrownBag.Parent == Character then
+								BrownBag.Parent = LocalPlayer.Backpack
+							end
+						end
+
+						if t26.AutoKnife then
+							local Knife = Character:FindFirstChild("[Knife]") or LocalPlayer.Backpack:FindFirstChild("[Knife]")
+
+							if not Knife then
+								t33.BuyItem("[Knife] - $169")
+
+								return
+							end
+
+							if not v1713 and not ForceField then
+								Knife.Parent = Character
+								Knife:Activate()
+								Knife:Deactivate()
+								t33.Teleport(v1704.CFrame * CFrame.new(0, 0, 3.5))
+								sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", v1704)
+								t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Knifing.\nCysense.cc"
+
+								return
+							end
+
+							if Knife.Parent == Character then
+								Knife.Parent = LocalPlayer.Backpack
+							end
+						end
+
+						if t26.Fling then
+							if t28.CanSetHiddenProperty then
+								sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", HumanoidRootPart2)
+							end
+
+							t33.Teleport(HumanoidRootPart2.CFrame)
+							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Flinging.\nCysense.cc"
 
 							return
 						end
 
-						if not v1713 and not ForceField then
-							Knife.Parent = Character
-							Knife:Activate()
-							Knife:Deactivate()
-							t33.Teleport(v1704.CFrame * CFrame.new(0, 0, 3.5))
-							sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", v1704)
-							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Knifing.\nCysense.cc"
+						if not t26.Strafe then
+							if t26.Silentaim then
+								t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Locking.\nCysense.cc"
+
+								return
+							elseif t26.Aimbot then
+								t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Locking.\nCysense.cc"
+							else
+								t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Inactive.\nCysense.cc"
+							end
 
 							return
 						end
 
-						if Knife.Parent == Character then
-							Knife.Parent = LocalPlayer.Backpack
-						end
-					end
+						local v1718 = t33.IsStomped(v1665) or not t26.AutoStomp and v1713
 
-					if t26.Fling then
-						if t28.CanSetHiddenProperty then
-							sethiddenproperty(HumanoidRootPart, "PhysicsRepRootPart", HumanoidRootPart2)
-						end
+						if not t26.StrafeIdleResolver or (not t26.StrafeIdleSpam or not (tick() % (t26.IdleSpamIdleTime + t26.IdleSpamStrafeTime) < t26.IdleSpamIdleTime)) and not v1718 and not ForceField and (not t26.StrafeIdleReload or not Character.BodyEffects.Reload.Value) then
+							local v1719, v1720, v1721, v1722, v1723, v1724 = t29.TableToNumbers(t26.StrafeRadiusTextbox:split(", "))
+							local v1725, v1726, v1727, v1728, v1729, v1730 = t29.TableToNumbers(t26.StrafeRotationTextbox:split(", "))
 
-						t33.Teleport(HumanoidRootPart2.CFrame)
-						t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Flinging.\nCysense.cc"
-
-						return
-					end
-
-					if not t26.Strafe then
-						if t26.Silentaim then
-							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Locking.\nCysense.cc"
+							t33.Teleport(CFrame.new(HumanoidRootPart2.Position + ResolvedVelocity * (t26.StrafePrediction / 100) + Vector3.new(math.random(v1719, v1722), math.random(v1720, v1723), math.random(v1721, v1724))) * CFrame.Angles(math.random(v1725, v1728), math.random(v1726, v1729), math.random(v1727, v1730)))
+							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Strafing.\nCysense.cc"
 
 							return
-						elseif t26.Aimbot then
-							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Locking.\nCysense.cc"
-						else
-							t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Inactive.\nCysense.cc"
 						end
 
-						return
-					end
+						local v1731, v1732, v1733, v1734, v1735, v1736 = t29.TableToNumbers(t26.StrafeIdleRadius:split(", "))
 
-					local v1718 = t33.IsStomped(v1665) or not t26.AutoStomp and v1713
-
-					if not t26.StrafeIdleResolver or (not t26.StrafeIdleSpam or not (tick() % (t26.IdleSpamIdleTime + t26.IdleSpamStrafeTime) < t26.IdleSpamIdleTime)) and not v1718 and not ForceField and (not t26.StrafeIdleReload or not Character.BodyEffects.Reload.Value) then
-						local v1719, v1720, v1721, v1722, v1723, v1724 = t29.TableToNumbers(t26.StrafeRadiusTextbox:split(", "))
-						local v1725, v1726, v1727, v1728, v1729, v1730 = t29.TableToNumbers(t26.StrafeRotationTextbox:split(", "))
-
-						t33.Teleport(CFrame.new(HumanoidRootPart2.Position + ResolvedVelocity * (t26.StrafePrediction / 100) + Vector3.new(math.random(v1719, v1722), math.random(v1720, v1723), math.random(v1721, v1724))) * CFrame.Angles(math.random(v1725, v1728), math.random(v1726, v1729), math.random(v1727, v1730)))
-						t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Strafing.\nCysense.cc"
-
-						return
-					end
-
-					local v1731, v1732, v1733, v1734, v1735, v1736 = t29.TableToNumbers(t26.StrafeIdleRadius:split(", "))
-
-					t33.Teleport(CFrame.new(math.random(v1731, v1734), math.random(v1732, v1735), math.random(v1733, v1736)))
-					t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Idle.\nCysense.cc"
+						t33.Teleport(CFrame.new(math.random(v1731, v1734), math.random(v1732, v1735), math.random(v1733, v1736)))
+						t35.TargetInfo.Text = "Target: " .. v1665.DisplayName .. " (@" .. v1665.Name .. ")\nState: Idle.\nCysense.cc"
+					end)
 				end
 
 				v1701()
@@ -10646,7 +10891,6 @@ local v1258 = v389:SubPage({
 			end
 
 			v374.RealCFrame = HumanoidRootPart.CFrame
-
 			local Velocity = HumanoidRootPart.Velocity
 			local v1738 = v374.IsActive()
 
@@ -11172,6 +11416,18 @@ local v1258 = v389:SubPage({
 	end
 
 	Cysense_.Awakened = true
+
+	local _oldAddWire = t30.AddWire
+	t30.AddWire = function(self, evt, fn)
+    	local wrapped = function(...)
+        	local ok, err = pcall(fn, ...)
+        	if not ok then
+            	warn("[AddWire CRASH] " .. tostring(evt) .. " -> " .. tostring(err))
+            	warn(debug.traceback())
+        	end
+    	end
+    	return _oldAddWire(self, evt, wrapped)
+	end
 
 	return
 end
