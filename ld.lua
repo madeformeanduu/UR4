@@ -9835,6 +9835,9 @@ _G.MagicCircle.skip = 3
 _G.MagicCircle.orbs = 8
 _G.MagicCircle.specks = 4
 _G.MagicCircle.maxDistance = 500
+_G.MagicCircle.style = "Classic"
+_G.MagicCircle.facing = "Camera"
+_G.MagicCircle.thickness = 1
 
 if getgenv then getgenv().MagicCircle = _G.MagicCircle end
 
@@ -9842,6 +9845,7 @@ MC_conn = nil
 MC_entries = {}
 MC_players = {}
 MC_Players = game:GetService("Players")
+MC_Run = RunService or game:GetService("RunService")
 MC_lp = MC_Players.LocalPlayer
 
 MC_N = 36
@@ -9849,6 +9853,12 @@ MC_TAU = math.pi * 2
 MC_MAX_PTS = 12
 MC_MAX_ORBS = 16
 MC_MAX_SPECKS = 8
+MC_MAX_SEG = 420
+
+MC_STYLES = {
+    "Classic", "Heart", "Heart Ring", "Sakura", "Rose", "Lotus", "Spiral", "Spirograph",
+    "Seal", "Flower of Life", "Infinity", "Moons", "Sun", "Sparkle", "Gear",
+}
 
 MC_cos = {}
 MC_sin = {}
@@ -9861,6 +9871,10 @@ end
 MC_params = RaycastParams.new()
 MC_params.FilterType = Enum.RaycastFilterType.Exclude
 
+MC_cb = { px = 0, py = 0, pz = 0, rx = 0, ry = 0, rz = 0, ux = 0, uy = 0, uz = 0, lx = 0, ly = 0, lz = 0, focal = 1, cx = 0, cy = 0 }
+MC_tx, MC_ty, MC_tok = {}, {}, {}
+MC_lastStyle, MC_lastPts, MC_lastSkip, MC_lastShapes = nil, nil, nil, nil
+
 function MC_refreshPlayers()
     table.clear(MC_players)
     for _, p in ipairs(MC_Players:GetPlayers()) do
@@ -9870,11 +9884,11 @@ end
 
 MC_refreshPlayers()
 
-MC_Players.PlayerAdded:Connect(function(p)
+MC_addConn = MC_Players.PlayerAdded:Connect(function(p)
     MC_players[#MC_players + 1] = p
 end)
 
-MC_Players.PlayerRemoving:Connect(function(p)
+MC_remConn = MC_Players.PlayerRemoving:Connect(function(p)
     for i = #MC_players, 1, -1 do
         if MC_players[i] == p then table.remove(MC_players, i) break end
     end
@@ -9910,6 +9924,7 @@ function MC_getEntry(key)
     local e = MC_entries[key]
     if e then return e end
     e = { oG = {}, oM = {}, iG = {}, iM = {}, sG = {}, sM = {}, dG = {}, dM = {}, kG = {}, kM = {},
+          lG = {}, lM = {}, segN = 0, classic = false,
           shown = false, phase = math.random() * MC_TAU,
           y = nil, groundY = nil, groundYAt = 0, lastHRPPos = Vector3.zero,
           px = {}, ok = {}, hw = {}, nx = {}, ny = {},
@@ -9943,12 +9958,38 @@ function MC_each(e, fn)
     for i = 1, MC_MAX_PTS do fn(e.sG[i]); fn(e.sM[i]) end
     for i = 1, MC_MAX_ORBS do fn(e.dG[i]); fn(e.dM[i]) end
     for i = 1, MC_MAX_SPECKS do fn(e.kG[i]); fn(e.kM[i]) end
+    for i = 1, #e.lM do fn(e.lM[i]); fn(e.lG[i]) end
 end
 
 function MC_hide(e)
     if not e.shown then return end
     MC_each(e, function(d) d.Visible = false end)
     e.shown = false
+    e.classic = false
+    e.segN = 0
+end
+
+function MC_hideSegs(e)
+    for k = 1, e.segN do
+        e.lM[k].Visible = false
+        e.lG[k].Visible = false
+    end
+    e.segN = 0
+end
+
+function MC_hideClassic(e)
+    if not e.classic then return end
+    for i = 1, MC_N do
+        e.oG[i].Visible = false
+        e.oM[i].Visible = false
+        e.iG[i].Visible = false
+        e.iM[i].Visible = false
+    end
+    for i = 1, MC_MAX_PTS do
+        e.sG[i].Visible = false
+        e.sM[i].Visible = false
+    end
+    e.classic = false
 end
 
 function MC_destroyEntry(key)
@@ -9960,6 +10001,477 @@ end
 
 function MC_destroyAll()
     for key in pairs(MC_entries) do MC_destroyEntry(key) end
+end
+
+function MC_shape(p, closed, rot, mix, pulse)
+    return { p = p, n = #p / 2, closed = closed, rot = rot or 0, mix = mix or 0, pulse = pulse or 0 }
+end
+
+function MC_circle(r, seg, cx, cy)
+    local p = {}
+    for i = 0, seg - 1 do
+        local a = i / seg * MC_TAU
+        p[#p + 1] = (cx or 0) + math.cos(a) * r
+        p[#p + 1] = (cy or 0) + math.sin(a) * r
+    end
+    return p
+end
+
+function MC_poly(r, n, off)
+    local p = {}
+    for i = 0, n - 1 do
+        local a = i / n * MC_TAU + (off or MC_TAU / 4)
+        p[#p + 1] = math.cos(a) * r
+        p[#p + 1] = math.sin(a) * r
+    end
+    return p
+end
+
+function MC_xform(p, rot, s, ox, oy)
+    local c, sn = math.cos(rot), math.sin(rot)
+    local out = {}
+    for i = 1, #p, 2 do
+        local x, y = p[i] * s, p[i + 1] * s
+        out[i] = ox + x * c - y * sn
+        out[i + 1] = oy + x * sn + y * c
+    end
+    return out
+end
+
+function MC_heart(s, ox, oy, rot, seg)
+    local p = {}
+    local c, sn = math.cos(rot), math.sin(rot)
+    for i = 0, seg - 1 do
+        local t = i / seg * MC_TAU
+        local hx = 16 * math.sin(t) ^ 3 / 17
+        local hy = (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t) + 2.5) / 17
+        hx, hy = hx * s, hy * s
+        p[#p + 1] = ox + hx * c - hy * sn
+        p[#p + 1] = oy + hx * sn + hy * c
+    end
+    return p
+end
+
+function MC_stars(n, k, r, rot, mix, off)
+    local shapes = {}
+    local seen = {}
+    for s = 0, n - 1 do
+        if not seen[s] then
+            local p = {}
+            local v = s
+            repeat
+                seen[v] = true
+                local a = v / n * MC_TAU + (off or MC_TAU / 4)
+                p[#p + 1] = math.cos(a) * r
+                p[#p + 1] = math.sin(a) * r
+                v = (v + k) % n
+            until v == s
+            shapes[#shapes + 1] = MC_shape(p, true, rot, mix)
+        end
+    end
+    return shapes
+end
+
+function MC_crescent()
+    local d, rho = 0.38, 0.86
+    local ix = (d * d + 1 - rho * rho) / (2 * d)
+    local iy = math.sqrt(math.max(0, 1 - ix * ix))
+    local phi = math.atan2(iy, ix)
+    local psi = math.atan2(iy, ix - d)
+    local p = {}
+    local no, ni = 9, 8
+    for j = 0, no do
+        local a = phi + (MC_TAU - 2 * phi) * j / no
+        p[#p + 1] = math.cos(a)
+        p[#p + 1] = math.sin(a)
+    end
+    for j = 0, ni do
+        local a = (MC_TAU - psi) - (MC_TAU - 2 * psi) * j / ni
+        p[#p + 1] = d + rho * math.cos(a)
+        p[#p + 1] = rho * math.sin(a)
+    end
+    return p
+end
+
+MC_build = {}
+
+MC_build["Heart"] = function(pts, skip)
+    return {
+        MC_shape(MC_circle(0.9, 48, 0, 0), true, 0.3, 0),
+        MC_shape(MC_heart(0.8, 0, 0, 0, 80), true, 0, 0),
+        MC_shape(MC_heart(0.42, 0, 0, 0, 56), true, 0, 0.6, 0.14),
+    }
+end
+
+MC_build["Heart Ring"] = function(pts, skip)
+    local n = math.clamp(pts, 3, 12)
+    local s = math.min(0.22, 0.7 * math.sin(math.pi / n))
+    local seg = math.max(16, math.min(40, math.floor(200 / n)))
+    local list = {
+        MC_shape(MC_circle(0.92, 48, 0, 0), true, -0.2, 0),
+        MC_shape(MC_circle(0.5, 40, 0, 0), true, 0.4, 0.5),
+    }
+    for i = 0, n - 1 do
+        local a = i / n * MC_TAU
+        list[#list + 1] = MC_shape(MC_heart(s, math.cos(a) * 0.7, math.sin(a) * 0.7, a - math.pi / 2, seg), true, 1, (i % 2) * 0.5)
+    end
+    list[#list + 1] = MC_shape(MC_heart(0.3, 0, 0, 0, 56), true, 0, 0.6, 0.15)
+    return list
+end
+
+MC_build["Sakura"] = function(pts, skip)
+    local n = math.clamp(pts, 4, 12)
+    local s = 0.48 * math.min(1, 6 / n)
+    local seg = math.max(18, math.min(40, math.floor(180 / n)))
+    local list = {
+        MC_shape(MC_circle(0.92, 48, 0, 0), true, -0.2, 0),
+        MC_shape(MC_circle(0.1, 18, 0, 0), true, 0, 0.6),
+    }
+    local base = MC_heart(s, 0, 0.853 * s, 0, seg)
+    for i = 0, n - 1 do
+        local a = i / n * MC_TAU
+        list[#list + 1] = MC_shape(MC_xform(base, a - math.pi / 2, 1, 0, 0), true, 0.6, (i % 2) * 0.5)
+    end
+    return list
+end
+
+MC_build["Rose"] = function(pts, skip)
+    local k = math.clamp(math.floor(pts / 2) + 1, 2, 7)
+    local odd = k % 2 == 1
+    local petals = odd and k or 2 * k
+    local span = odd and math.pi or MC_TAU
+    local function rose(scale, samples)
+        local p = {}
+        for i = 0, samples - 1 do
+            local th = i / samples * span
+            local r = scale * math.cos(k * th)
+            p[#p + 1] = r * math.cos(th)
+            p[#p + 1] = r * math.sin(th)
+        end
+        return p
+    end
+    local off = odd and (math.pi / k) or (math.pi / (2 * k))
+    return {
+        MC_shape(rose(0.84, math.clamp(petals * 10, 72, 120)), true, 0.3, 0),
+        MC_shape(MC_xform(rose(0.44, math.clamp(petals * 6, 48, 72)), off, 1, 0, 0), true, -0.5, 0.6),
+        MC_shape(MC_circle(0.92, 40, 0, 0), true, 0, 0.3),
+    }
+end
+
+MC_build["Lotus"] = function(pts, skip)
+    local n = math.clamp(pts, 3, 12)
+    local m = math.clamp(math.floor(60 / n), 5, 12)
+    local function layer(L, rotOff, rot, mix)
+        local halfW = math.min(0.75 * (L * 0.55) * math.sin(math.pi / n), 0.32)
+        local out = {}
+        for i = 0, n - 1 do
+            local a = i / n * MC_TAU + rotOff
+            local p = {}
+            for j = 0, m do
+                local t = j / m
+                p[#p + 1] = halfW * math.sin(math.pi * t ^ 0.75)
+                p[#p + 1] = L * t
+            end
+            for j = m - 1, 1, -1 do
+                local t = j / m
+                p[#p + 1] = -halfW * math.sin(math.pi * t ^ 0.75)
+                p[#p + 1] = L * t
+            end
+            out[#out + 1] = MC_shape(MC_xform(p, a - math.pi / 2, 1, 0, 0), true, rot, mix)
+        end
+        return out
+    end
+    local list = layer(0.86, 0, 0.4, 0)
+    for _, sh in ipairs(layer(0.56, math.pi / n, -0.6, 0.6)) do list[#list + 1] = sh end
+    list[#list + 1] = MC_shape(MC_circle(0.1, 16, 0, 0), true, 0, 0.6)
+    list[#list + 1] = MC_shape(MC_circle(0.92, 40, 0, 0), true, -0.2, 0.3)
+    return list
+end
+
+MC_build["Spiral"] = function(pts, skip)
+    local arms = math.clamp(math.floor(pts / 3) + 1, 2, 5)
+    local seg = 26
+    local list = {}
+    for a = 0, arms - 1 do
+        local p = {}
+        for j = 0, seg do
+            local t = j / seg
+            local r = 0.06 + 0.84 * t
+            local ang = a / arms * MC_TAU + t * math.pi * 1.35
+            p[#p + 1] = r * math.cos(ang)
+            p[#p + 1] = r * math.sin(ang)
+        end
+        list[#list + 1] = MC_shape(p, false, 1, (a % 2) * 0.5)
+    end
+    list[#list + 1] = MC_shape(MC_circle(0.92, 48, 0, 0), true, -0.3, 0.3)
+    list[#list + 1] = MC_shape(MC_circle(0.2, 20, 0, 0), true, 0.8, 0.6)
+    return list
+end
+
+MC_build["Spirograph"] = function(pts, skip)
+    local k = math.clamp(pts, 3, 12)
+    local d = k * 0.5 + 0.7
+    local norm = k + d
+    local function curve(scale, samples)
+        local p = {}
+        for i = 0, samples - 1 do
+            local t = i / samples * MC_TAU
+            p[#p + 1] = (k * math.cos(t) + d * math.cos(k * t)) / norm * scale
+            p[#p + 1] = (k * math.sin(t) - d * math.sin(k * t)) / norm * scale
+        end
+        return p
+    end
+    return {
+        MC_shape(curve(0.86, math.clamp(k * 14, 84, 160)), true, 0.35, 0),
+        MC_shape(curve(0.4, 64), true, -0.6, 0.6),
+        MC_shape(MC_circle(0.92, 40, 0, 0), true, 0, 0.3),
+    }
+end
+
+MC_build["Seal"] = function(pts, skip)
+    local n = math.clamp(pts, 3, 12)
+    local k = math.clamp(skip, 1, math.max(1, math.floor((n - 1) / 2)))
+    local list = {
+        MC_shape(MC_circle(0.92, 48, 0, 0), true, 0, 0),
+        MC_shape(MC_circle(0.84, 48, 0, 0), true, 0, 0.5),
+    }
+    local m = n * 4
+    for i = 0, m - 1 do
+        local a = i / m * MC_TAU
+        list[#list + 1] = MC_shape({ math.cos(a) * 0.84, math.sin(a) * 0.84, math.cos(a) * 0.92, math.sin(a) * 0.92 }, false, 0.2, 0.3)
+    end
+    for _, sh in ipairs(MC_stars(n, k, 0.8, 1, 0)) do list[#list + 1] = sh end
+    list[#list + 1] = MC_shape(MC_poly(0.42, n), true, -1, 0.6)
+    for _, sh in ipairs(MC_stars(n, k, 0.42, -1, 0.6)) do list[#list + 1] = sh end
+    list[#list + 1] = MC_shape(MC_circle(0.16, 20, 0, 0), true, 0, 0.6)
+    return list
+end
+
+MC_build["Flower of Life"] = function(pts, skip)
+    local r0 = 0.4
+    local list = { MC_shape(MC_circle(r0, 28, 0, 0), true, 0.5, 0) }
+    for i = 0, 5 do
+        local a = i / 6 * MC_TAU
+        list[#list + 1] = MC_shape(MC_circle(r0, 28, math.cos(a) * r0, math.sin(a) * r0), true, 0.5, 0.3)
+    end
+    list[#list + 1] = MC_shape(MC_circle(0.92, 48, 0, 0), true, -0.3, 0.5)
+    return list
+end
+
+MC_build["Infinity"] = function(pts, skip)
+    local n = math.clamp(math.floor(pts / 3), 1, 4)
+    local list = {}
+    local base = {}
+    local samples = 56
+    for i = 0, samples - 1 do
+        local t = i / samples * MC_TAU
+        local sn = math.sin(t)
+        local den = 1 + sn * sn
+        base[#base + 1] = 0.88 * math.cos(t) / den
+        base[#base + 1] = 0.88 * sn * math.cos(t) / den
+    end
+    for i = 0, n - 1 do
+        list[#list + 1] = MC_shape(MC_xform(base, i / n * math.pi, 1, 0, 0), true, 1, (i % 2) * 0.5)
+    end
+    list[#list + 1] = MC_shape(MC_circle(0.92, 48, 0, 0), true, -0.3, 0.3)
+    list[#list + 1] = MC_shape(MC_circle(0.06, 12, 0, 0), true, 0, 0.6)
+    return list
+end
+
+MC_build["Moons"] = function(pts, skip)
+    local n = math.clamp(pts, 3, 10)
+    local s = math.min(0.26, 0.9 * 0.62 * math.sin(math.pi / n))
+    local cres = MC_crescent()
+    local list = {
+        MC_shape(MC_circle(0.92, 48, 0, 0), true, -0.2, 0),
+        MC_shape(MC_circle(0.36, 32, 0, 0), true, 0.4, 0.5),
+    }
+    for i = 0, n - 1 do
+        local a = i / n * MC_TAU
+        list[#list + 1] = MC_shape(MC_xform(cres, a, s, math.cos(a) * 0.64, math.sin(a) * 0.64), true, 1, (i % 2) * 0.5)
+    end
+    list[#list + 1] = MC_shape(MC_xform(cres, 0, 0.3, 0.08, 0), true, -1, 0.6)
+    return list
+end
+
+MC_build["Sun"] = function(pts, skip)
+    local n = math.clamp(pts, 3, 12)
+    local V = n * 4
+    local p = {}
+    for v = 0, V - 1 do
+        local a = v / V * MC_TAU
+        local r = (v % 4 == 0) and 0.88 or ((v % 4 == 2) and 0.7 or 0.5)
+        p[#p + 1] = math.cos(a) * r
+        p[#p + 1] = math.sin(a) * r
+    end
+    return {
+        MC_shape(p, true, 0.5, 0),
+        MC_shape(MC_circle(0.38, 32, 0, 0), true, -1, 0.6),
+        MC_shape(MC_circle(0.94, 48, 0, 0), true, -0.3, 0.3),
+    }
+end
+
+MC_build["Sparkle"] = function(pts, skip)
+    local layers = math.clamp(math.floor(pts / 3), 2, 4)
+    local samples = 56
+    local base = {}
+    for i = 0, samples - 1 do
+        local t = i / samples * MC_TAU
+        base[#base + 1] = math.cos(t) ^ 3
+        base[#base + 1] = math.sin(t) ^ 3
+    end
+    local list = {}
+    for i = 1, layers do
+        local scale = 0.88 * (1 - (i - 1) * 0.22)
+        local sign = (i % 2 == 1) and 1 or -1
+        list[#list + 1] = MC_shape(MC_xform(base, (i - 1) * math.pi / 4, scale, 0, 0), true, sign, (i - 1) / layers)
+    end
+    list[#list + 1] = MC_shape({ -0.88, 0, 0.88, 0 }, false, 1, 0.3)
+    list[#list + 1] = MC_shape({ 0, -0.88, 0, 0.88 }, false, 1, 0.3)
+    list[#list + 1] = MC_shape(MC_circle(0.93, 48, 0, 0), true, -0.3, 0.3)
+    return list
+end
+
+MC_build["Gear"] = function(pts, skip)
+    local T = math.clamp(pts, 3, 12) * 2
+    local p = {}
+    local hb = MC_TAU / T * 0.27
+    local ht = hb * 0.6
+    for i = 0, T - 1 do
+        local a = i / T * MC_TAU
+        p[#p + 1] = math.cos(a - hb) * 0.74
+        p[#p + 1] = math.sin(a - hb) * 0.74
+        p[#p + 1] = math.cos(a - ht) * 0.88
+        p[#p + 1] = math.sin(a - ht) * 0.88
+        p[#p + 1] = math.cos(a + ht) * 0.88
+        p[#p + 1] = math.sin(a + ht) * 0.88
+        p[#p + 1] = math.cos(a + hb) * 0.74
+        p[#p + 1] = math.sin(a + hb) * 0.74
+    end
+    local list = {
+        MC_shape(p, true, 0.4, 0),
+        MC_shape(MC_circle(0.5, 36, 0, 0), true, -0.4, 0.5),
+        MC_shape(MC_circle(0.14, 16, 0, 0), true, -0.4, 0.6),
+        MC_shape(MC_circle(0.94, 48, 0, 0), true, 0, 0.3),
+    }
+    for i = 0, 5 do
+        local a = i / 6 * MC_TAU
+        list[#list + 1] = MC_shape({ math.cos(a) * 0.14, math.sin(a) * 0.14, math.cos(a) * 0.5, math.sin(a) * 0.5 }, false, -0.4, 0.5)
+    end
+    return list
+end
+
+function MC_getShapes(M)
+    local style, pts, skip = M.style, M.points, M.skip
+    if style == MC_lastStyle and pts == MC_lastPts and skip == MC_lastSkip then
+        return MC_lastShapes
+    end
+    local builder = MC_build[style]
+    MC_lastStyle, MC_lastPts, MC_lastSkip = style, pts, skip
+    MC_lastShapes = builder and builder(math.floor(pts), math.floor(skip)) or nil
+    return MC_lastShapes
+end
+
+function MC_facing(M, origin, cam, hrp)
+    local mode = M.facing
+    if mode == "World" then return 0, -1 end
+    if mode == "Character" and hrp then
+        local l = hrp.CFrame.LookVector
+        local m = math.sqrt(l.X * l.X + l.Z * l.Z)
+        if m > 0.01 then return l.X / m, l.Z / m end
+    end
+    local dx = origin.X - MC_cb.px
+    local dz = origin.Z - MC_cb.pz
+    local m = math.sqrt(dx * dx + dz * dz)
+    if m > 0.2 then return dx / m, dz / m end
+    local l = cam.CFrame.LookVector
+    local mm = math.sqrt(l.X * l.X + l.Z * l.Z)
+    if mm > 0.01 then return l.X / mm, l.Z / mm end
+    return 0, -1
+end
+
+function MC_drawShapes(e, shapes, origin, fx, fz, R, now, spin, gOp, M)
+    local cb = MC_cb
+    local px, py, pz = cb.px, cb.py, cb.pz
+    local rx, ry, rz = cb.rx, cb.ry, cb.rz
+    local ux, uy, uz = cb.ux, cb.uy, cb.uz
+    local lx, ly, lz = cb.lx, cb.ly, cb.lz
+    local focal, cx, cy = cb.focal, cb.cx, cb.cy
+    local rvx, rvz = -fz, fx
+    local hb = 0.5 + 0.5 * math.sin(now * 4.2)
+    hb = hb * hb * hb
+    local th = M.thickness
+    local glowOn = gOp > 0.005
+    local ox, oy, oz = origin.X, origin.Y, origin.Z
+    local c1, c2 = M.c1, M.c2
+    local tx, ty, ok = MC_tx, MC_ty, MC_tok
+    local used = 0
+
+    for si = 1, #shapes do
+        local sh = shapes[si]
+        local ang = spin * sh.rot
+        local c, sn = math.cos(ang), math.sin(ang)
+        local sc = R * (1 + sh.pulse * hb)
+        local p = sh.p
+        local n = sh.n
+        for i = 1, n do
+            local x, y = p[i * 2 - 1], p[i * 2]
+            local ax = (x * c - y * sn) * sc
+            local ay = (x * sn + y * c) * sc
+            local wx = ox + rvx * ax + fx * ay - px
+            local wy = oy - py
+            local wz = oz + rvz * ax + fz * ay - pz
+            local z = wx * lx + wy * ly + wz * lz
+            if z > 0.1 then
+                tx[i] = cx + (wx * rx + wy * ry + wz * rz) / z * focal
+                ty[i] = cy - (wx * ux + wy * uy + wz * uz) / z * focal
+                ok[i] = true
+            else
+                ok[i] = false
+            end
+        end
+        local col = sh.mix > 0 and c1:Lerp(c2, sh.mix) or c1
+        local last = sh.closed and n or n - 1
+        for i = 1, last do
+            local j = (i % n) + 1
+            if ok[i] and ok[j] then
+                used = used + 1
+                if used > MC_MAX_SEG then used = MC_MAX_SEG break end
+                local ml = e.lM[used]
+                if not ml then
+                    ml = MC_newLine(5)
+                    e.lM[used] = ml
+                    e.lG[used] = MC_newLine(2)
+                end
+                local gl = e.lG[used]
+                local a = Vector2.new(tx[i], ty[i])
+                local b = Vector2.new(tx[j], ty[j])
+                ml.From = a
+                ml.To = b
+                ml.Thickness = th
+                ml.Color = col
+                ml.Transparency = 1
+                ml.Visible = true
+                if glowOn then
+                    gl.From = a
+                    gl.To = b
+                    gl.Thickness = th * 3.2
+                    gl.Color = c2
+                    gl.Transparency = gOp
+                    gl.Visible = true
+                else
+                    gl.Visible = false
+                end
+            end
+        end
+        if used >= MC_MAX_SEG then break end
+    end
+
+    for k = used + 1, e.segN do
+        e.lM[k].Visible = false
+        e.lG[k].Visible = false
+    end
+    e.segN = used
 end
 
 function MC_ring(e, cam, focal, origin, r, halfW, glowQ, mainQ, glowMul, cMain, cGlow, gOpacity)
@@ -10053,62 +10565,10 @@ function MC_dot(cam, focal, worldPos, worldR, gD, mD, cMain, cGlow, gOpacity)
     end
 end
 
-function MC_draw(e, origin, cam, now)
+function MC_dots(e, origin, cam, focal, now, spin, gOp)
     local M = _G.MagicCircle
     local R = M.radius
-    local vpY = cam.ViewportSize.Y
-    local fov = cam.FieldOfView
-    local focal = vpY / (2 * math.tan(math.rad(fov) * 0.5))
-    local breathe = 0.85 + 0.15 * math.sin(now * 1.7 + e.phase)
-    local gOp = 0.20 * M.glow * breathe
     local T = 0
-    local spin = now * M.speed
-
-    MC_ring(e, cam, focal, origin, R * 0.90, R * 0.040 * T, e.oG, e.oM, 2.6, M.c1, M.c2, gOp)
-    MC_ring(e, cam, focal, origin, R * 0.80, R * 0.012 * T, e.iG, e.iM, 4.0, M.c1, M.c2, gOp * 0.9)
-
-    local pts = math.clamp(math.floor(M.points), 3, MC_MAX_PTS)
-    local skip = math.clamp(math.floor(M.skip), 1, math.max(1, math.floor((pts - 1) / 2)))
-    local sv = e.sv
-    local sr = R * 0.80
-    for k = 1, pts do
-        local a = (k - 1) / pts * MC_TAU + spin
-        sv[k] = cam:WorldToViewportPoint(origin + Vector3.new(math.cos(a) * sr, 0, math.sin(a) * sr))
-    end
-    for k = 1, MC_MAX_PTS do
-        local gl, ml = e.sG[k], e.sM[k]
-        if k <= pts then
-            local A = sv[k]
-            local B = sv[((k - 1 + skip) % pts) + 1]
-            if A.Z > 0.1 and B.Z > 0.1 then
-                local z = (A.Z + B.Z) * 0.5
-                local th = R * 0.014 * T * focal / z
-                if th < 1 then th = 1 end
-                ml.From = Vector2.new(A.X, A.Y)
-                ml.To = Vector2.new(B.X, B.Y)
-                ml.Thickness = th
-                ml.Color = M.c1
-                ml.Transparency = 1
-                ml.Visible = true
-                if gOp > 0.005 then
-                    gl.From = ml.From
-                    gl.To = ml.To
-                    gl.Thickness = th * 3.2
-                    gl.Color = M.c2
-                    gl.Transparency = gOp
-                    gl.Visible = true
-                else
-                    gl.Visible = false
-                end
-            else
-                gl.Visible = false
-                ml.Visible = false
-            end
-        else
-            gl.Visible = false
-            ml.Visible = false
-        end
-    end
 
     local orbs = math.clamp(math.floor(M.orbs), 0, MC_MAX_ORBS)
     local orbR = R * 0.020 * T + R * 0.012
@@ -10142,6 +10602,80 @@ function MC_draw(e, origin, cam, now)
             e.kM[k].Visible = false
         end
     end
+end
+
+function MC_draw(e, origin, cam, now, hrp)
+    local M = _G.MagicCircle
+    local R = M.radius
+    local vpY = cam.ViewportSize.Y
+    local fov = cam.FieldOfView
+    local focal = vpY / (2 * math.tan(math.rad(fov) * 0.5))
+    local breathe = 0.85 + 0.15 * math.sin(now * 1.7 + e.phase)
+    local gOp = 0.20 * M.glow * breathe
+    local T = 0
+    local spin = now * M.speed
+
+    local shapes = M.style ~= "Classic" and MC_getShapes(M) or nil
+
+    if shapes then
+        MC_hideClassic(e)
+        local fx, fz = MC_facing(M, origin, cam, hrp)
+        MC_drawShapes(e, shapes, origin, fx, fz, R, now, spin, gOp, M)
+        MC_dots(e, origin, cam, focal, now, spin, gOp)
+        e.shown = true
+        return
+    end
+
+    MC_hideSegs(e)
+    e.classic = true
+
+    MC_ring(e, cam, focal, origin, R * 0.90, R * 0.040 * T, e.oG, e.oM, 2.6, M.c1, M.c2, gOp)
+    MC_ring(e, cam, focal, origin, R * 0.80, R * 0.012 * T, e.iG, e.iM, 4.0, M.c1, M.c2, gOp * 0.9)
+
+    local pts = math.clamp(math.floor(M.points), 3, MC_MAX_PTS)
+    local skip = math.clamp(math.floor(M.skip), 1, math.max(1, math.floor((pts - 1) / 2)))
+    local sv = e.sv
+    local sr = R * 0.80
+    for k = 1, pts do
+        local a = (k - 1) / pts * MC_TAU + spin
+        sv[k] = cam:WorldToViewportPoint(origin + Vector3.new(math.cos(a) * sr, 0, math.sin(a) * sr))
+    end
+    for k = 1, MC_MAX_PTS do
+        local gl, ml = e.sG[k], e.sM[k]
+        if k <= pts then
+            local A = sv[k]
+            local B = sv[((k - 1 + skip) % pts) + 1]
+            if A.Z > 0.1 and B.Z > 0.1 then
+                local z = (A.Z + B.Z) * 0.5
+                local th = R * 0.014 * T * focal / z
+                if th < M.thickness then th = M.thickness end
+                ml.From = Vector2.new(A.X, A.Y)
+                ml.To = Vector2.new(B.X, B.Y)
+                ml.Thickness = th
+                ml.Color = M.c1
+                ml.Transparency = 1
+                ml.Visible = true
+                if gOp > 0.005 then
+                    gl.From = ml.From
+                    gl.To = ml.To
+                    gl.Thickness = th * 3.2
+                    gl.Color = M.c2
+                    gl.Transparency = gOp
+                    gl.Visible = true
+                else
+                    gl.Visible = false
+                end
+            else
+                gl.Visible = false
+                ml.Visible = false
+            end
+        else
+            gl.Visible = false
+            ml.Visible = false
+        end
+    end
+
+    MC_dots(e, origin, cam, focal, now, spin, gOp)
 
     e.shown = true
 end
@@ -10170,6 +10704,17 @@ function MC_render()
     local camPos = cam.CFrame.Position
     local maxDist = _G.MagicCircle.maxDistance
     local maxDistSq = maxDist * maxDist
+
+    local cf = cam.CFrame
+    local cr, cu, cl = cf.RightVector, cf.UpVector, cf.LookVector
+    local vp = cam.ViewportSize
+    local cb = MC_cb
+    cb.px, cb.py, cb.pz = camPos.X, camPos.Y, camPos.Z
+    cb.rx, cb.ry, cb.rz = cr.X, cr.Y, cr.Z
+    cb.ux, cb.uy, cb.uz = cu.X, cu.Y, cu.Z
+    cb.lx, cb.ly, cb.lz = cl.X, cl.Y, cl.Z
+    cb.focal = vp.Y / (2 * math.tan(math.rad(cam.FieldOfView) * 0.5))
+    cb.cx, cb.cy = vp.X * 0.5, vp.Y * 0.5
 
     for i = 1, #MC_players do
         local player = MC_players[i]
@@ -10204,7 +10749,7 @@ function MC_render()
                         local gy = e.groundY or (hrp.Position.Y - 3)
                         e.y = e.y and (e.y + (gy - e.y) * 0.4) or gy
                         local origin = Vector3.new(hrp.Position.X, e.y + _G.MagicCircle.lift, hrp.Position.Z)
-                        MC_draw(e, origin, cam, now)
+                        MC_draw(e, origin, cam, now, hrp)
                         drawn = true
                     end
                 end
@@ -10220,7 +10765,7 @@ end
 
 function MC_refresh()
     if _G.MagicCircle.othersOn or _G.MagicCircle.selfOn then
-        if not MC_conn then MC_conn = RunService.RenderStepped:Connect(MC_render) end
+        if not MC_conn then MC_conn = MC_Run.RenderStepped:Connect(MC_render) end
     else
         if MC_conn then MC_conn:Disconnect() MC_conn = nil end
         MC_destroyAll()
@@ -10229,6 +10774,8 @@ end
 
 _G.MagicCircle.Unload = function()
     if MC_conn then pcall(function() MC_conn:Disconnect() end) MC_conn = nil end
+    if MC_addConn then pcall(function() MC_addConn:Disconnect() end) MC_addConn = nil end
+    if MC_remConn then pcall(function() MC_remConn:Disconnect() end) MC_remConn = nil end
     _G.MagicCircle.othersOn, _G.MagicCircle.selfOn = false, false
     MC_destroyAll()
     _G.MagicCircle = nil
@@ -10260,6 +10807,19 @@ MagicCircleSettings:AddToggle("MagicCircleSelfEnabled", {
     Default = false,
 })
 
+MagicCircleSettings:AddDropdown("MagicCircleStyle", {
+    Text = "Style",
+    Values = MC_STYLES,
+    Default = "Classic",
+})
+
+MagicCircleSettings:AddDropdown("MagicCircleFacing", {
+    Text = "Facing",
+    Values = { "Camera", "Character", "World" },
+    Default = "Camera",
+    Tooltip = 'Which way the top of hearts and petals points',
+})
+
 MagicCircleSettings:AddSlider("MagicCircleRadius", {
     Text = "Radius",
     Default = 4,
@@ -10278,6 +10838,12 @@ MagicCircleSettings:AddSlider("MagicCircleGlow", {
     Min = 0, Max = 1, Rounding = 2,
 })
 
+MagicCircleSettings:AddSlider("MagicCircleThickness", {
+    Text = "Line Thickness",
+    Default = 1,
+    Min = 1, Max = 4, Rounding = 1,
+})
+
 MagicCircleSettings:AddSlider("MagicCircleLift", {
     Text = "Ground Offset",
     Default = 0.05,
@@ -10288,6 +10854,7 @@ MagicCircleSettings:AddSlider("MagicCirclePoints", {
     Text = "Star Points",
     Default = 8,
     Min = 3, Max = 12, Rounding = 0,
+    Tooltip = 'Points, petals, teeth or hearts depending on the style',
 })
 
 MagicCircleSettings:AddSlider("MagicCircleSkip", {
@@ -10304,6 +10871,9 @@ MagicCircleSettings:AddSlider("MagicCircleMaxDistance", {
 
 Toggles.MagicCircleEnabled:OnChanged(function(value) _G.MagicCircle.othersOn = value MC_refresh() end)
 Toggles.MagicCircleSelfEnabled:OnChanged(function(value) _G.MagicCircle.selfOn = value MC_refresh() end)
+Options.MagicCircleStyle:OnChanged(function(value) _G.MagicCircle.style = value or "Classic" end)
+Options.MagicCircleFacing:OnChanged(function(value) _G.MagicCircle.facing = value or "Camera" end)
+Options.MagicCircleThickness:OnChanged(function(value) _G.MagicCircle.thickness = value end)
 Options.MagicCircleColor1:OnChanged(function(value) _G.MagicCircle.c1 = value end)
 Options.MagicCircleColor2:OnChanged(function(value) _G.MagicCircle.c2 = value end)
 Options.MagicCircleRadius:OnChanged(function(value) _G.MagicCircle.radius = value end)
@@ -23181,6 +23751,7 @@ zX9_InstantKillState = {
     Remote        = nil,
     OverrideRange = false,
     CustomRange   = 500,
+    WallCheck     = true,
 }
 _G.Combat = zX9_InstantKillState
 
@@ -23309,29 +23880,33 @@ function zX9_ExecuteFire(zX9_Gun, zX9_Part)
     zX9_Range = zX9_Gun:FindFirstChild("Range")
     zX9_Damage = zX9_Gun:FindFirstChild("Damage")
     zX9_Ammo = zX9_Gun:FindFirstChild("Ammo")
-    if not (zX9_Handle and zX9_Range and zX9_Damage) then return end
+    if not (zX9_Handle and zX9_Damage) then return end
 
     zX9_Origin = zX9_Handle.Position
     zX9_Muzzle = zX9_PathIn(zX9_Gun, "Default", "Mesh", "Muzzle")
     if zX9_Muzzle then zX9_Origin = zX9_Muzzle.WorldPosition end
 
-    -- Use the custom range if the override is enabled
-    local effectiveRange = zX9_Range.Value
+    local dist = (zX9_Origin - zX9_Part.Position).Magnitude
     if zX9_InstantKillState.OverrideRange then
-        effectiveRange = zX9_InstantKillState.CustomRange
+        if dist > zX9_InstantKillState.CustomRange then return end
+    else
+        if zX9_Range and dist > zX9_Range.Value then return end
     end
 
-    if (zX9_Origin - zX9_Part.Position).Magnitude > effectiveRange then return end
-    if not zX9_HasClearShot(zX9_Origin, zX9_Part) then return end
+    if zX9_InstantKillState.WallCheck then
+        if not zX9_HasClearShot(zX9_Origin, zX9_Part) then return end
+    end
 
     zX9_Packed = zX9_BuildPayload(zX9_Part, zX9_InstantKillState.Bullets)
     if not zX9_Packed then return end
-    
+
+    local serverRange = zX9_Range and zX9_Range.Value or zX9_InstantKillState.CustomRange
+
     for _ = 1, zX9_InstantKillState.Burst do
         if zX9_Ammo and zX9_Ammo.Value <= 0 then break end
         for _ = 1, 2 do
             pcall(function()
-                zX9_Remote:FireServer("ShootGun", zX9_Handle, zX9_Origin, zX9_Packed, nil, nil, nil, effectiveRange, zX9_Damage.Value)
+                zX9_Remote:FireServer("ShootGun", zX9_Handle, zX9_Origin, zX9_Packed, nil, nil, nil, serverRange, zX9_Damage.Value)
             end)
         end
     end
@@ -23343,6 +23918,7 @@ zX9_CombatLoop = task.spawn(function()
         if zX9_InstantKillState.Auto and not zX9_InstantKillState.Busy then
             pcall(function()
                 zX9_Target = _G.HitmanCurrentTarget
+
                 zX9_TargetChar = zX9_Target and zX9_Target.Character
                 if zX9_TargetChar and not (zX9_InstantKillState.SkipKO and zX9_IsTargetKnocked(zX9_TargetChar)) then
                     zX9_AimPart = zX9_TargetChar:FindFirstChild("Head")
@@ -23382,14 +23958,20 @@ pcall(function()
     zX9_CombatGroup:AddToggle("AutoFireEnabled", {
         Text = "Instant Kill",
         Default = false,
-    Tooltip = "Fires at the current aim target",
+        Tooltip = "Fires at the current aim target",
         Searchable = true,
     })
 
     zX9_CombatGroup:AddToggle("SkipKOToggle", {
         Text = "K.O Check",
         Default = true,
-    Tooltip = "Do not shoot targets that are K.O or dead",
+        Tooltip = "Do not shoot targets that are K.O or dead",
+    })
+
+    zX9_CombatGroup:AddToggle("WallCheckToggle", {
+        Text = "Wall Check",
+        Default = true,
+        Tooltip = "Require a clear line of sight before firing",
     })
 
     zX9_CombatGroup:AddDropdown("KillAllGun", {
@@ -23408,38 +23990,36 @@ pcall(function()
         Text = "Burst Count",
         Default = 2,
         Min = 1, Max = 10, Rounding = 0,
-    Tooltip = "Bursts per attack cycle",
+        Tooltip = "Bursts per attack cycle",
     })
 
     zX9_CombatGroup:AddSlider("CombatBurstInterval", {
         Text = "Burst Interval (s)",
         Default = 0.5,
         Min = 0.01, Max = 2, Rounding = 2,
-    Tooltip = "Seconds between bursts (0.5 = two bursts per second)",
+        Tooltip = "Seconds between bursts (0.5 = two bursts per second)",
     })
 
-    -- NEW: Override Range
     zX9_CombatGroup:AddToggle("OverrideRangeToggle", {
         Text = "Override Range",
         Default = false,
-        Tooltip = "Force the remote to use a custom range instead of the gun's default",
+        Tooltip = "Use a custom activation range instead of the gun's Range",
     })
 
     zX9_CombatGroup:AddSlider("CustomRangeSlider", {
         Text = "Custom Range",
         Default = 500,
         Min = 1, Max = 100000, Rounding = 0,
-        Tooltip = "The maximum distance the bullet will travel",
+        Tooltip = "Maximum distance the activation check will allow",
     })
 
     Toggles.AutoFireEnabled:OnChanged(function(v) zX9_InstantKillState.Auto = v end)
     Toggles.SkipKOToggle:OnChanged(function(v) zX9_InstantKillState.SkipKO = v end)
+    Toggles.WallCheckToggle:OnChanged(function(v) zX9_InstantKillState.WallCheck = v end)
     Options.KillAllGun:OnChanged(function(v) zX9_InstantKillState.Gun = v end)
     Options.KillAllBullets:OnChanged(function(v) zX9_InstantKillState.Bullets = math.floor(v) end)
     Options.CombatBurst:OnChanged(function(v) zX9_InstantKillState.Burst = math.floor(v) end)
     Options.CombatBurstInterval:OnChanged(function(v) zX9_InstantKillState.BurstInterval = v end)
-    
-    -- NEW: Range Wiring
     Toggles.OverrideRangeToggle:OnChanged(function(v) zX9_InstantKillState.OverrideRange = v end)
     Options.CustomRangeSlider:OnChanged(function(v) zX9_InstantKillState.CustomRange = v end)
 
