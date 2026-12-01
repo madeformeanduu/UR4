@@ -5039,6 +5039,53 @@ PredictionB:AddSlider('PingPredictionScale', {
     Tooltip = 'How strongly ping is factored into prediction.',
 })
 
+AntiConnGroup = Ragebot:AddLeftGroupbox('Anti-Connection')
+
+Anticonbutton = AntiConnGroup:AddToggle('AntiConnEnabled', {
+    Text = 'Anti-Connection',
+    Default = false,
+    Tooltip = 'Desyncs your character from the server while strafing.',
+})
+
+Anticonbutton:AddKeyPicker('AntiConnKey', {
+    Default = 'V',
+    SyncToggleState = true,
+    Mode = 'Toggle',
+    Text = 'Anti-Conn Bind',
+    NoUI = false
+})
+
+AntiConnGroup:AddSlider('AntiConnVoidTime', {
+    Text = 'Void Time',
+    Default = 0.4,
+    Min = 0.1,
+    Max = 2.0,
+    Rounding = 2,
+    Suffix = 's',
+    Tooltip = 'How long to stay desynced (server thinks you are in the void).'
+})
+
+AntiConnGroup:AddSlider('AntiConnNormalTime', {
+    Text = 'Normal Time',
+    Default = 0.133,
+    Min = 0.05,
+    Max = 1.0,
+    Rounding = 2,
+    Suffix = 's',
+    Tooltip = 'How long to stay synced (server sees your real position).'
+})
+
+AntiConnGroup:AddToggle('AntiConnTracerEnabled', {
+    Text = 'Show Tracer',
+    Default = false,
+})
+
+AntiConnGroup:AddDropdown('AntiConnTracerOrigin', {
+    Text = 'Tracer Origin',
+    Values = {'guns tip', 'mouse', 'center'},
+    Default = 'guns tip',
+})
+
 AA = Ragebot:AddLeftGroupbox('Anti-Aim')
 
 AA:AddToggle('AntiAim', {
@@ -17622,6 +17669,38 @@ ClusterLookSmooth          = 0.55
 ClusterTasks = {}
 ClusterTaskClock = 0
 
+AntiAimEnabled        = false
+AntiAimMode           = "spin"
+AntiAimYaw            = 0
+AntiAimPitch          = 0
+AntiAimSpeed          = 12
+AntiAimJitterMin      = -80
+AntiAimJitterMax      = 80
+AntiAimJitterInterval = 0.06
+AntiAimLastJitter     = 0
+AntiAimStaticYaw      = 180
+
+DesyncState = {
+    enabled = false,
+    mode = "Anti Connection",
+    target_position = nil,
+    entry_position = nil,
+    entry_position_tracker = nil,
+    void_time = 0.4,
+    normal_time = 0.133,
+    timer = 0,
+    last_disabled_time = 0
+}
+
+StrafeVis = {
+    Enabled = false,
+    Transparency = 0,
+    Folder = nil,
+    Connection = nil,
+    Parts = {},
+    LastTool = nil
+}
+
 TAU = 6.28318530718
 
 InstanceHandle    = InstanceHandle or (getrenv and getrenv().InstanceHandle)
@@ -17949,17 +18028,6 @@ function ResolverClear(target)
         ClusterStates = {}
     end
 end
-
-AntiAimEnabled        = false
-AntiAimMode           = "spin"
-AntiAimYaw            = 0
-AntiAimPitch          = 0
-AntiAimSpeed          = 12
-AntiAimJitterMin      = -80
-AntiAimJitterMax      = 80
-AntiAimJitterInterval = 0.06
-AntiAimLastJitter     = 0
-AntiAimStaticYaw      = 180
 
 function AntiAimComputeAngle(dt)
     local now = os.clock()
@@ -18388,6 +18456,127 @@ function GetOrbitAnchorCFrame(target)
     end
 
     return resolvedAnchorCF, resolvedAimPoint
+end
+
+local DesyncSetback = Instance.new("Part")
+DesyncSetback.Name = "desyncc"
+DesyncSetback.Size = Vector3.new(2,2,1)
+DesyncSetback.Anchored = true
+DesyncSetback.CanCollide = false
+DesyncSetback.Transparency = 1
+DesyncSetback.CFrame = CFrame.new(0, -2000, 0)
+DesyncSetback.Parent = workspace
+
+local function DestroyVisualizer()
+    if StrafeVis.Connection then
+        StrafeVis.Connection:Disconnect()
+        StrafeVis.Connection = nil
+    end
+    if StrafeVis.Folder then
+        StrafeVis.Folder:Destroy()
+        StrafeVis.Folder = nil
+    end
+    table.clear(StrafeVis.Parts)
+end
+
+local function CreateVisualizer()
+    DestroyVisualizer()
+    local hrp = GetSelfHRP()
+    if not hrp then return end
+    local Character = hrp.Parent
+
+    local Folder = Instance.new("Folder")
+    Folder.Name = "LocalClone"
+    Folder.Parent = workspace
+    StrafeVis.Folder = Folder
+
+    for _, part in ipairs(Character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.LocalTransparencyModifier = 1
+        end
+    end
+
+    for _, Part in ipairs(Character:GetChildren()) do
+        if Part:IsA("BasePart") and Part.Name ~= "HumanoidRootPart" then
+            local VisPart = Instance.new("Part")
+            VisPart.Size = Part.Size
+            VisPart.Anchored = true
+            VisPart.CanCollide = false
+            VisPart.CastShadow = false
+            VisPart.Material = Part.Material
+            VisPart.Color = Part.Color
+            VisPart.Transparency = StrafeVis.Transparency
+            VisPart.TopSurface = Enum.SurfaceType.Smooth
+            VisPart.BottomSurface = Enum.SurfaceType.Smooth
+            VisPart.Parent = Folder
+
+            StrafeVis.Parts[Part] = {
+                part = VisPart,
+                offset = hrp.CFrame:Inverse() * Part.CFrame
+            }
+        end
+    end
+
+    StrafeVis.Connection = RunService.RenderStepped:Connect(function()
+        for OriginalPart, Data in pairs(StrafeVis.Parts) do
+            if not OriginalPart.Parent or not Data.part or not Data.part.Parent then
+                StrafeVis.Parts[OriginalPart] = nil
+            else
+                Data.part.CFrame = hrp.CFrame * Data.offset
+            end
+        end
+    end)
+end
+
+local function UpdateAntiConnection(dt)
+    local hrp = GetSelfHRP()
+    if not hrp then return end
+
+    if not DesyncState.enabled then
+        if StrafeVis.Enabled then
+            StrafeVis.Enabled = false
+            DestroyVisualizer()
+            for _, part in ipairs(hrp.Parent:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.LocalTransparencyModifier = 0
+                end
+            end
+        end
+        
+        if sethiddenproperty then
+            pcall(sethiddenproperty, hrp, "PhysicsRepRootPart", nil)
+            pcall(sethiddenproperty, hrp, "PhysicsRepRootRef", nil)
+        end
+
+        if DesyncState.entry_position then
+            hrp.CFrame = DesyncState.entry_position + Vector3.new(0, 1.5, 0)
+            hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+            hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+            DesyncState.entry_position = nil
+        end
+        DesyncState.target_position = nil
+        DesyncSetback.CFrame = CFrame.new(0, -2000, 0)
+        return
+    end
+
+    if not StrafeVis.Enabled then
+        StrafeVis.Enabled = true
+        CreateVisualizer()
+    end
+
+    DesyncState.timer = DesyncState.timer + dt
+    
+    if DesyncState.timer >= DesyncState.normal_time then
+        DesyncState.timer = 0
+        local realCF = hrp.CFrame
+        DesyncSetback.CFrame = realCF
+        DesyncState.target_position = realCF
+        
+        if sethiddenproperty then
+            pcall(sethiddenproperty, hrp, "PhysicsRepRootPart", DesyncSetback)
+            pcall(sethiddenproperty, hrp, "PhysicsRepRootRef", nil)
+        end
+    end
 end
 
 function PickVoidBase()
@@ -19056,6 +19245,8 @@ function Orbit(dt)
     if grabbing then return end
     if not IsSelfAlive() then return end
 
+    UpdateAntiConnection(dt)
+
     if CheckStompLockClear then pcall(CheckStompLockClear) end
     if IdleState == "hiding" and not IdleConnection then StartIdle() end
     if IdleState == "hiding" then return end
@@ -19210,6 +19401,8 @@ function OrbitPreSimulation()
     if not IsSelfAlive() then return end
     if IdleState == "hiding" then return end
     if Disengaging then return end
+
+    UpdateAntiConnection(0.016)
 
     local target = _104.targetplayer
     if not target or not target.Parent then return end
@@ -19548,6 +19741,25 @@ end)
 Options.SnapHoldTime:OnChanged(function(v) SnapHoldTime = v end)
 Options.SnapOrbitTime:OnChanged(function(v) SnapOrbitTime = v end)
 if Options.SnapPushSpeed then Options.SnapPushSpeed:OnChanged(function(v) SnapPushSpeed = v end) end
+
+if Toggles.AntiConnEnabled then
+    Toggles.AntiConnEnabled:OnChanged(function(v)
+        DesyncState.enabled = v
+        DesyncState.timer = 0
+        if v then
+            local hrp = GetSelfHRP()
+            if hrp then
+                DesyncState.entry_position = hrp.CFrame
+            end
+        else
+            DesyncState.target_position = nil
+            DesyncState.entry_position = nil
+            DesyncSetback.CFrame = CFrame.new(0, -2000, 0)
+        end
+    end)
+end
+if Options.AntiConnVoidTime then Options.AntiConnVoidTime:OnChanged(function(v) DesyncState.void_time = v end) end
+if Options.AntiConnNormalTime then Options.AntiConnNormalTime:OnChanged(function(v) DesyncState.normal_time = v end) end
 
 _RagePlayerRemovingConn = _51.PlayerRemoving:Connect(function(player)
     if OrbitTarget == player or _104.targetplayer == player then HandleTargetLost() end
