@@ -12,7 +12,7 @@ local HttpService = game:GetService('HttpService');
 local UserInputService = InputService;
 local ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
 
-local API_BASE        = "https://ur-4.vercel.app/api"
+local apibase        = "https://ur-4.vercel.app/api"
 local LogoAssetFolder = "woodie/assets/images"
 local LogoAssetPath   = LogoAssetFolder .. "/mainlogo.png"
 
@@ -117,7 +117,7 @@ function _fetchMainlogo()
     if not req then return nil end
 
     local ok, resp = pcall(req, {
-        Url     = API_BASE .. "/asset/mainlogo?s=" .. S.session_id,
+        Url     = apibase .. "/asset/mainlogo?s=" .. S.session_id,
         Method  = "GET",
         Headers = headers,
     })
