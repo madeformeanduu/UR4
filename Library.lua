@@ -12,6 +12,14 @@ local HttpService = game:GetService('HttpService');
 local UserInputService = InputService;
 local ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
 
+local function DetectMobile()
+    local ok, p = pcall(function()
+        return tostring(InputService:GetPlatform()):lower()
+    end)
+    if not ok then return false end
+    return (p:match('ios') or p:match('android') or p:match('ipad') or p:match('iphone')) ~= nil
+end
+
 local API_BASE        = "https://ur-4.vercel.app/api"
 local LogoAssetFolder = "woodie/assets/images"
 local LogoAssetPath   = LogoAssetFolder .. "/mainlogo.png"
@@ -224,6 +232,7 @@ local Library = {
     OpenedFrames = {};
     DependencyBoxes = {};
     Searchables = {};
+    IsMobile = DetectMobile();
 
     -- settings context menus (Toggle:AddSettings)
     SettingsMenus = {};
@@ -357,6 +366,7 @@ function Library:MakeDraggable(Instance, Cutoff)
 
     Instance.InputBegan:Connect(function(Input)
         if IsClick(Input) then
+            if Library:MouseIsOverOpenedFrame() then return end
             local ObjPos = Vector2.new(
                 Mouse.X - Instance.AbsolutePosition.X,
                 Mouse.Y - Instance.AbsolutePosition.Y
@@ -432,6 +442,10 @@ function Library:AddToolTip(InfoStr, HoverInstance)
         end
     end)
 
+        if Library:MouseIsOverOpenedFrame(nil, true) then
+        return
+    end
+
     HoverInstance.MouseLeave:Connect(function()
         IsHovering = false
         Tooltip.Visible = false
@@ -464,16 +478,35 @@ function Library:OnHighlight(HighlightInstance, Instance, Properties, Properties
     end)
 end;
 
-function Library:MouseIsOverOpenedFrame()
+function Library:MouseIsOverOpenedFrame(Ctx, IgnorePopups)
     for Frame, _ in next, Library.OpenedFrames do
         local AbsPos, AbsSize = Frame.AbsolutePosition, Frame.AbsoluteSize;
 
         if Mouse.X >= AbsPos.X and Mouse.X <= AbsPos.X + AbsSize.X
             and Mouse.Y >= AbsPos.Y and Mouse.Y <= AbsPos.Y + AbsSize.Y then
-
             return true;
         end;
     end;
+
+    if not IgnorePopups then
+        for _, Menu in next, Library.SettingsMenus do
+            if Menu.Opened and Library:IsMouseOverFrame(Menu.Outer) then
+                -- elements that live inside this popup (Ctx chain) are allowed
+                local Inside, Walk, Guard = false, Ctx, 0;
+                while Walk and Guard < 16 do
+                    Guard = Guard + 1;
+                    if Walk == Menu then Inside = true; break; end;
+                    Walk = Walk.ParentBox;
+                end;
+
+                if not Inside then
+                    return true;
+                end;
+            end;
+        end;
+    end;
+
+    return false;
 end;
 
 function Library:IsMouseOverFrame(Frame)
@@ -2684,17 +2717,30 @@ do
         local MaxRegion = Groupbox.ToggleRegionWidth or 170;
         local TextW = Library:GetTextBounds(Info.Text, Library.Font, 14);
 
-        function UpdateRegion()
+        local function UpdateRegion()
             local W = math.min(MaxRegion, 13 + 6 + TextW + 4);
             local BaseX = ToggleOuter.AbsolutePosition.X;
 
             for _, Child in next, ToggleLabel:GetChildren() do
                 if Child:IsA('GuiObject') and Child.Visible then
-                    W = math.min(W, Child.AbsolutePosition.X - BaseX - 2);
+                    W = math.min(W, Child.AbsolutePosition.X - BaseX - 4);
                 end;
             end;
 
             ToggleRegion.Size = UDim2.new(0, math.max(W, 13), 1, 0);
+        end;
+
+        local function MouseOverAddon()
+            for _, Child in next, ToggleLabel:GetChildren() do
+                if Child:IsA('GuiObject') and Child.Visible then
+                    local P, S = Child.AbsolutePosition, Child.AbsoluteSize;
+                    if Mouse.X >= P.X - 2 and Mouse.X <= P.X + S.X + 2
+                        and Mouse.Y >= P.Y and Mouse.Y <= P.Y + S.Y then
+                        return true;
+                    end;
+                end;
+            end;
+            return false;
         end;
 
         ToggleLabel.ChildAdded:Connect(function(Child)
@@ -2706,6 +2752,7 @@ do
         end);
 
         task.defer(UpdateRegion);
+        task.delay(0.15, UpdateRegion);
 
         function Toggle:UpdateColors()
             Toggle:Display();
@@ -2749,8 +2796,10 @@ do
         end;
 
         ToggleRegion.InputBegan:Connect(function(Input)
-            if IsClick(Input) and not Library:MouseIsOverOpenedFrame() then
-                Toggle:SetValue(not Toggle.Value) -- Why was it not like this from the start?
+            if IsClick(Input)
+                and not Library:MouseIsOverOpenedFrame(Groupbox)
+                and not MouseOverAddon() then
+                Toggle:SetValue(not Toggle.Value)
                 Library:AttemptSave();
             end;
         end);
@@ -2970,6 +3019,16 @@ do
                 Library:AttemptSave();
             end;
         end);
+
+        if Library.IsMobile and not Groupbox.InSettings then
+        SliderInner:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+            local W = SliderInner.AbsoluteSize.X - 2
+            if W > 20 then
+                Slider.MaxSize = W
+                Slider:Display()
+                end
+            end)
+        end
 
         Library:AddSearchable(Groupbox, Info, SliderOuter, 'Slider');
 
@@ -3901,6 +3960,23 @@ function Library:CreateWindow(...)
         Config.Position = UDim2.fromScale(0.5, 0.5)
     end
 
+    local BaseW, BaseH = Config.Size.X.Offset, Config.Size.Y.Offset
+
+    local function GetFittedSize()
+        local View = ScreenGui.AbsoluteSize
+        if View.X < 50 or View.Y < 50 then
+            View = workspace.CurrentCamera.ViewportSize
+        end
+        return math.max(math.min(BaseW, View.X - 16), 300), math.max(math.min(BaseH, View.Y - 16), 220)
+    end
+
+    if Library.IsMobile then
+        local W, H = GetFittedSize()
+        Config.Size = UDim2.fromOffset(W, H)
+        Config.AnchorPoint = Vector2.new(0.5, 0.5)
+        Config.Position = UDim2.fromScale(0.5, 0.5)
+    end
+
     local Window = {
         Tabs = {};
     };
@@ -3918,6 +3994,14 @@ function Library:CreateWindow(...)
 
     -- everything inside this frame is affected by the color transparency system
     Library.WindowOuter = Outer;
+
+    if Library.IsMobile then
+        Library:GiveSignal(ScreenGui:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+            local W, H = GetFittedSize()
+            Outer.Size = UDim2.fromOffset(W, H)
+            Outer.Position = UDim2.fromScale(0.5, 0.5)
+        end))
+    end
 
     local Inner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
