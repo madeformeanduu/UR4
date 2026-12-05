@@ -4946,7 +4946,6 @@ end;
 
 Players.PlayerAdded:Connect(OnPlayerChange);
 Players.PlayerRemoving:Connect(OnPlayerChange);
-
 function Library:CreateSpotifyPlayer()
     local Spotify = {}
     local HttpService       = game:GetService("HttpService")
@@ -5143,28 +5142,60 @@ function Library:CreateSpotifyPlayer()
             return tail:sub(-40) .. "_" .. string.format("%08x", hash)
         end
 
+        -- some executors can't register files in nested folders, so try the
+        -- workspace root first and remember whichever location works
+        local Locations = { "", "spotify_img/", CacheFolder .. "/" }
+        local Preferred, LastError, Warned
+
+        local function PathIn(location, name)
+            if location == "" then return "spc_" .. name end
+            return location .. name
+        end
+
         local function ToAsset(path)
             local ok, asset = pcall(function() return getcustomasset(path) end)
             if not ok and getsynasset then
                 ok, asset = pcall(function() return getsynasset(path) end)
             end
             if ok and asset then return tostring(asset) end
-            warn("[Spotify] getcustomasset failed for " .. path .. ": " .. tostring(asset))
+            LastError = path .. ": " .. tostring(asset)
             return nil
         end
 
         local function LoadFromDisk(key)
-            for _, ext in ipairs({ ".jpg", ".png" }) do
-                local path = CacheFolder .. "/" .. key .. ext
-                local ok, data = pcall(function() return isfile(path) and readfile(path) or nil end)
-                if ok and data then
-                    if Extension(data) == ext then
+            for _, location in ipairs(Locations) do
+                for _, ext in ipairs({ ".jpg", ".png" }) do
+                    local path = PathIn(location, key .. ext)
+                    local ok, data = pcall(function() return isfile(path) and readfile(path) or nil end)
+                    if ok and data and Extension(data) == ext then
                         local asset = ToAsset(path)
-                        if asset then return asset end
-                    elseif delfile then
-                        pcall(delfile, path) -- broken file, download it again
+                        if asset then
+                            Preferred = location
+                            return asset
+                        end
                     end
                 end
+            end
+            return nil
+        end
+
+        local function Save(name, data)
+            local order = Preferred and { Preferred } or Locations
+            for _, location in ipairs(order) do
+                if location ~= "" then EnsureFolder((location:gsub("/$", ""))) end
+                local path = PathIn(location, name)
+                if pcall(writefile, path, data) then
+                    local asset = ToAsset(path)
+                    if asset then
+                        Preferred = location
+                        return asset
+                    end
+                    if delfile then pcall(delfile, path) end
+                end
+            end
+            if not Warned then
+                Warned = true
+                warn("[Spotify] getcustomasset rejected every location. Last error: " .. tostring(LastError))
             end
             return nil
         end
@@ -5190,12 +5221,8 @@ function Library:CreateSpotifyPlayer()
                 if Destroyed then return nil end
                 local data = Download(url)
                 if data then
-                    local path = CacheFolder .. "/" .. key .. Extension(data)
-                    EnsureFolder(CacheFolder) -- the cache may be deleted while running
-                    if pcall(writefile, path, data) then
-                        asset = ToAsset(path)
-                        if asset then return asset end
-                    end
+                    -- a getcustomasset failure won't fix itself by downloading again
+                    return Save(key .. Extension(data), data)
                 end
                 if attempt < 3 then task.wait(0.5 * attempt) end
             end
