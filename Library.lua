@@ -7400,7 +7400,7 @@ function Library:CreateSpotifyPlayer()
         ProfileLoading = false
     end
 
-    -- 3D lyrics floating in front of the camera
+    -- 3D lyrics: short pieces anchored in the world, each word eases in on its own timing
     function Spotify:Set3DLyrics(enabled)
         local World = Lyr.World
         if not Destroyed and Lyr.RefreshToggle then
@@ -7411,152 +7411,336 @@ function Library:CreateSpotifyPlayer()
             if World then
                 Lyr.World = nil
                 World.Connection:Disconnect()
-                for _, line in ipairs(World.Lines) do line.Part:Destroy() end
+                for _, piece in ipairs(World.Pieces) do piece.Part:Destroy() end
             end
             return
         end
         if World or Destroyed then return end
 
-        World = { Lines = {}, Text = nil, Base = nil }
+        World = { Pieces = {}, Pending = {}, Key = nil, Track = nil, LastMs = 0, Slot = 0 }
         Lyr.World = World
 
-        local function CurrentText()
-            local function Escape(value)
-                return (value:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
-            end
-            local function Status(value)
-                return Escape(value), value
-            end
+        local TextMeasure = game:GetService("TextService")
+        local Slots = { { -0.42, 0.34 }, { 0.40, 0.42 }, { -0.20, -0.22 }, { 0.30, -0.10 }, { -0.46, 0.04 }, { 0.12, 0.28 } }
+        local LEAD, ENTRY, EXIT, HOLD = 150, 360, 420, 500
 
-            if not CurrentTrack then return Status("No song playing") end
-            local ms = CurrentTrack.Progress
-            if CurrentTrack.IsPlaying then
-                ms = math.min(ms + (tick() - CurrentTrack.UpdatedAt) * 1000, CurrentTrack.Duration)
-            end
-            local lines = CurrentLyrics
-            if not CurrentLyricsSynced then
-                local cached = LyricsCache[CurrentTrack.TrackId]
-                if not cached then return Status("Loading lyrics...") end
-                if cached.Instrumental then return Status("Instrumental") end
-                if cached.Missing or (cached.Plain or "") == "" then return Status("No lyrics found") end
-
-                -- plain lyrics have no timestamps: spread them evenly over the song
-                if not cached.Estimated then
-                    local texts = {}
-                    for raw in cached.Plain:gmatch("[^\r\n]+") do
-                        if raw:match("%S") then table.insert(texts, raw) end
-                    end
-                    cached.Estimated = {}
-                    for i, value in ipairs(texts) do
-                        cached.Estimated[i] = {
-                            Time = CurrentTrack.Duration * (0.05 + 0.9 * (i - 1) / #texts),
-                            Text = value,
-                        }
-                    end
-                end
-                lines = cached.Estimated
-            end
-
-            local active
-            for _, line in ipairs(lines) do
-                if line.Time > ms then break end
-                active = line
-            end
-            if not active or active.Text == "" then return Status("...") end
-
-            if not active.Words then
-                local plain = Escape(active.Text)
-                return plain, plain
-            end
-
-            local rich = {}
-            for _, word in ipairs(active.Words) do
-                if word.Time <= ms then
-                    table.insert(rich, Escape(word.Text))
-                else
-                    table.insert(rich, '<font transparency="0.7">' .. Escape(word.Text) .. '</font>')
-                end
-            end
-            return table.concat(rich), Escape(active.Text)
+        local function EaseOut(t)
+            return 1 - (1 - t) ^ 3
         end
 
-        local function Spawn(text, camera)
+        -- merges syllables into words and estimates timing when the source has none
+        local function SplitWords(line, finish)
+            local words = {}
+            if line.Words then
+                local joining = false
+                for _, part in ipairs(line.Words) do
+                    local text = part.Text:match("^%s*(.-)%s*$")
+                    if text ~= "" then
+                        if joining and words[#words] and not part.Text:match("^%s") then
+                            words[#words].Text = words[#words].Text .. text
+                        else
+                            table.insert(words, { Text = text, Time = part.Time })
+                        end
+                        joining = not part.Text:match("%s$")
+                    else
+                        joining = false
+                    end
+                end
+                return words
+            end
+
+            for text in line.Text:gmatch("%S+") do
+                table.insert(words, { Text = text })
+            end
+            local duration = math.max(finish - line.Time, 1)
+            local reveal = math.min(duration * 0.45, math.max(#words - 1, 1) * 650)
+            local step = reveal / math.max(#words - 1, 1)
+            for i, word in ipairs(words) do
+                word.Time = line.Time + (i - 1) * step
+            end
+            return words
+        end
+
+        local function Color(emphasis)
+            local mode = Lyr.Options.Color
+            if mode == "Rainbow" then
+                return Library.CurrentRainbowColor or Library.AccentColor
+            elseif mode == "Accent" then
+                return emphasis and Library.FontColor or Library.AccentColor
+            end
+            return emphasis and Library.AccentColor or Library.FontColor
+        end
+
+        local function PlaceFor(camera)
+            local options = Lyr.Options
+            local depth = options.Distance
+            local nx, ny = 0, -0.28
+            if options.Mode == "Scattered" then
+                World.Slot = (World.Slot + math.random(1, #Slots - 1) - 1) % #Slots + 1
+                local slot = Slots[World.Slot]
+                nx = slot[1] + (math.random() - 0.5) * 0.12
+                ny = slot[2] + (math.random() - 0.5) * 0.12
+                depth += (math.random() - 0.5) * 3
+            end
+            local tangent = math.tan(math.rad(camera.FieldOfView) / 2)
+            local aspect = camera.ViewportSize.X / math.max(camera.ViewportSize.Y, 1)
+            local offset = Vector3.new(nx * tangent * aspect * depth, ny * tangent * depth + (options.Height + 1.8), -depth)
+            return offset, depth, tangent * aspect * depth * 2
+        end
+
+        local function Spawn(words, lineEnd, camera)
+            if #words == 0 then return end
+            local options = Lyr.Options
+            local font = Enum.Font[options.Font] or Enum.Font.GothamBlack
+            local offset, depth, viewWidth = PlaceFor(camera)
+            local unit = 1.25 * options.Size * depth / 13
+
+            local emphasis, longest = nil, 4
+            for i, word in ipairs(words) do
+                if #word.Text > longest then emphasis, longest = i, #word.Text end
+            end
+
+            -- lay the words out in rows
+            local rows, row = {}, { Width = 0, Height = 0 }
+            for i, word in ipairs(words) do
+                local height = unit * (i == emphasis and 1.55 or 1)
+                local size = TextMeasure:GetTextSize(word.Text, 100, font, Vector2.new(10000, 1000))
+                local width = size.X / 100 * height * 1.05
+                if #row > 0 and row.Width + width > unit * 7 then
+                    table.insert(rows, row)
+                    row = { Width = 0, Height = 0 }
+                end
+                table.insert(row, { Word = word, Width = width, Height = height, Emphasis = i == emphasis, X = row.Width })
+                row.Width += width + unit * 0.28
+                row.Height = math.max(row.Height, height)
+            end
+            table.insert(rows, row)
+
+            local width, height = 0, 0
+            for _, r in ipairs(rows) do
+                r.Width -= unit * 0.28
+                width = math.max(width, r.Width)
+                height += r.Height * 0.95
+            end
+            local totalW, totalH = width + unit * 2, height + unit * 2
+            local fit = math.min(1, viewWidth * 0.5 / totalW)
+
             local part = Instance.new("Part")
             part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
-            part.CastShadow = false
-            part.Transparency = 1
-            part.Size = Vector3.new(14, 2.4, 0.05)
+            part.CastShadow, part.Transparency = false, 1
+            part.Size = Vector3.new(0.1, 0.1, 0.1)
+
+            local position = camera.CFrame:PointToWorldSpace(offset)
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances = { camera, Players.LocalPlayer.Character }
+            local hit = workspace:Raycast(camera.CFrame.Position, position - camera.CFrame.Position, params)
+            if hit and hit.Distance > 5 then
+                local origin = camera.CFrame.Position
+                local ratio = (hit.Distance - 1) / (position - origin).Magnitude
+                position = origin:Lerp(position, ratio)
+                fit *= ratio
+            end
+            part.Position = position
 
             local gui = Instance.new("BillboardGui")
-            gui.Size = UDim2.fromScale(14 * Lyr.Options.Size, 2.4 * Lyr.Options.Size)
+            gui.Size = UDim2.fromScale(totalW * fit, totalH * fit)
             gui.AlwaysOnTop = true
             gui.LightInfluence = 0
+            gui.ClipsDescendants = false
             gui.Adornee = part
             gui.Parent = part
 
-            local label = Instance.new("TextLabel")
-            label.BackgroundTransparency = 1
-            label.Size = UDim2.fromScale(1, 1)
-            label.Font = Enum.Font.GothamBlack
-            label.TextScaled = true
-            label.TextWrapped = true
-            label.RichText = true
-            label.Text = text
-            label.TextColor3 = Library.FontColor
-            label.TextTransparency = 1
-            label.Parent = gui
+            local piece = {
+                Part = part, Words = {}, End = lineEnd, Retired = nil, Born = os.clock(),
+                Base = position, Offset = offset, Phase = math.random() * math.pi * 2,
+                Follow = options.Mode == "Centered",
+            }
 
-            local stroke = Instance.new("UIStroke")
-            stroke.Color = Library.AccentColor
-            stroke.Thickness = 2
-            stroke.Transparency = 1
-            stroke.Parent = label
+            local y = unit
+            for _, r in ipairs(rows) do
+                local left = (totalW - r.Width) / 2
+                for _, item in ipairs(r) do
+                    local entry = {
+                        Time = item.Word.Time, Emphasis = item.Emphasis,
+                        CX = (left + item.X + item.Width / 2) / totalW,
+                        CY = (y + r.Height - item.Height / 2) / totalH,
+                        W = item.Width / totalW, H = item.Height / totalH,
+                    }
+                    local function Make(z)
+                        local label = Instance.new("TextLabel")
+                        label.AnchorPoint = Vector2.new(0.5, 0.5)
+                        label.BackgroundTransparency = 1
+                        label.Font = font
+                        label.TextScaled = true
+                        label.Text = item.Word.Text
+                        label.TextTransparency = 1
+                        label.ZIndex = z
+                        label.Parent = gui
+                        return label
+                    end
+                    entry.Shadow = Make(1)
+                    entry.Shadow.TextColor3 = Color3.new(0, 0, 0)
+                    entry.Label = Make(2)
+                    table.insert(piece.Words, entry)
+                end
+                y += r.Height * 0.95
+            end
 
-            part.CFrame = World.Base * CFrame.new(0, -3, -Lyr.Options.Distance)
             part.Parent = camera
-            table.insert(World.Lines, 1, { Part = part, Label = label, Stroke = stroke, Y = -3, Alpha = 1 })
+
+            -- keep at most two pieces on screen
+            local live = 0
+            for i = #World.Pieces, 1, -1 do
+                local old = World.Pieces[i]
+                if not old.Retired then
+                    live += 1
+                    if live >= (options.Mode == "Centered" and 1 or 2) then old.Retired = os.clock() end
+                end
+            end
+            table.insert(World.Pieces, piece)
         end
 
-        World.Connection = RunService.RenderStepped:Connect(function(dt)
+        local function RetireAll()
+            World.Pending = {}
+            for _, piece in ipairs(World.Pieces) do
+                piece.Retired = piece.Retired or os.clock()
+            end
+        end
+
+        -- returns the timed lines, or a status message
+        local function Lines()
+            if not CurrentTrack then return nil, "No song playing" end
+            if CurrentLyricsSynced then return CurrentLyrics end
+            local cached = LyricsCache[CurrentTrack.TrackId]
+            if not cached then return nil, "Loading lyrics..." end
+            if cached.Instrumental then return nil, "Instrumental" end
+            if cached.Missing or (cached.Plain or "") == "" then return nil, "No lyrics found" end
+            if not cached.Estimated then
+                local texts = {}
+                for raw in cached.Plain:gmatch("[^\r\n]+") do
+                    if raw:match("%S") then table.insert(texts, raw) end
+                end
+                cached.Estimated = {}
+                for i, value in ipairs(texts) do
+                    cached.Estimated[i] = {
+                        Time = CurrentTrack.Duration * (0.05 + 0.9 * (i - 1) / #texts),
+                        Text = value,
+                    }
+                end
+            end
+            return cached.Estimated
+        end
+
+        local function Update()
             local camera = workspace.CurrentCamera
             if not camera then return end
 
-            -- trail slightly behind the camera so the text feels like it is in the world
-            World.Base = World.Base and World.Base:Lerp(camera.CFrame, 1 - math.exp(-8 * dt)) or camera.CFrame
-
-            local rich, key = CurrentText()
-            key = key or ""
-            if key ~= World.Text then
-                World.Text = key
-                if key ~= "" then Spawn(rich, camera) end
-            elseif key ~= "" and World.Lines[1] and World.Lines[1].Label.Text ~= rich then
-                World.Lines[1].Label.Text = rich
+            local ms = 0
+            if CurrentTrack then
+                ms = CurrentTrack.Progress
+                if CurrentTrack.IsPlaying then
+                    ms = math.min(ms + (tick() - CurrentTrack.UpdatedAt) * 1000, CurrentTrack.Duration)
+                end
             end
 
-            local ease = 1 - math.exp(-10 * dt)
-            for i = #World.Lines, 1, -1 do
-                local line = World.Lines[i]
-                local current = i == 1 and World.Text ~= ""
-                local base = Lyr.Options.Height
-                local targetY = current and base or (base + i * 1.7 * Lyr.Options.Size)
-                local targetAlpha = current and 0 or (i <= 2 and 0.65 or 1)
-                line.Y += (targetY - line.Y) * ease
-                line.Alpha += (targetAlpha - line.Alpha) * ease
-                line.Label.TextTransparency = line.Alpha
-                line.Stroke.Transparency = line.Alpha
-                line.Part.CFrame = World.Base * CFrame.new(0, line.Y, -Lyr.Options.Distance)
+            local id = CurrentTrack and CurrentTrack.TrackId or ""
+            if id ~= World.Track or ms < World.LastMs - 1200 or ms > World.LastMs + 3000 then
+                RetireAll()
+                World.Track, World.Key = id, nil
+            end
+            World.LastMs = ms
 
-                if i > 2 and line.Alpha > 0.95 then
-                    line.Part:Destroy()
-                    table.remove(World.Lines, i)
+            local lines, status = Lines()
+            if status then
+                if World.Key ~= status then
+                    RetireAll()
+                    World.Key = status
+                    local words = {}
+                    for text in status:gmatch("%S+") do table.insert(words, { Text = text, Time = ms }) end
+                    Spawn(words, ms + 2500, camera)
                 end
+            else
+                local index
+                for i, line in ipairs(lines) do
+                    if line.Time > ms + LEAD then break end
+                    index = i
+                end
+                local line = index and lines[index]
+                if line and World.Key ~= line then
+                    World.Key = line
+                    World.Pending = {}
+                    local finish = lines[index + 1] and lines[index + 1].Time or line.Time + 5000
+                    local words = SplitWords(line, finish)
+                    local per = Lyr.Options.Mode == "Centered" and #words or 3
+                    for first = 1, #words, math.max(per, 1) do
+                        local group = {}
+                        for i = first, math.min(first + per - 1, #words) do
+                            table.insert(group, words[i])
+                        end
+                        table.insert(World.Pending, { Words = group, End = finish })
+                    end
+                end
+                while World.Pending[1] and ms + LEAD >= World.Pending[1].Words[1].Time do
+                    local nextPiece = table.remove(World.Pending, 1)
+                    Spawn(nextPiece.Words, nextPiece.End, camera)
+                end
+            end
+
+            local now = os.clock()
+            for i = #World.Pieces, 1, -1 do
+                local piece = World.Pieces[i]
+                -- a long instrumental gap clears the last line
+                if not piece.Retired and not status and (ms > piece.End + HOLD or now - piece.Born > 8) then
+                    piece.Retired = now
+                end
+
+                local leaving = piece.Retired and math.clamp((now - piece.Retired) * 1000 / EXIT, 0, 1) or 0
+                if leaving >= 1 then
+                    piece.Part:Destroy()
+                    table.remove(World.Pieces, i)
+                    continue
+                end
+
+                if piece.Follow then
+                    piece.Base = piece.Base:Lerp(camera.CFrame:PointToWorldSpace(piece.Offset), 0.08)
+                end
+                local bob = math.sin(now / 0.9 + piece.Phase) * 0.12
+                piece.Part.Position = piece.Base + Vector3.new(0, bob + leaving * leaving * 1.2, 0)
+
+                for _, word in ipairs(piece.Words) do
+                    local t = math.clamp((ms + LEAD - word.Time) / ENTRY, 0, 1)
+                    if status then t = math.clamp((now - piece.Born) * 1000 / ENTRY, 0, 1) end
+                    local eased = EaseOut(t)
+                    local alpha = eased * (1 - leaving)
+                    -- slight overshoot so each word pops
+                    local scale = 0.55 + 0.45 * eased + math.sin(t * math.pi) * 0.12
+                    local cy = word.CY + (1 - eased) * word.H * 0.6
+                    local size = UDim2.fromScale(word.W * scale, word.H * scale)
+
+                    word.Label.Size, word.Shadow.Size = size, size
+                    word.Label.Position = UDim2.fromScale(word.CX, cy)
+                    word.Shadow.Position = UDim2.fromScale(word.CX + word.H * 0.025, cy + word.H * 0.07)
+                    word.Label.TextTransparency = 1 - alpha
+                    word.Shadow.TextTransparency = 1 - alpha * 0.55
+                    word.Label.TextColor3 = Color(word.Emphasis)
+                end
+            end
+        end
+
+        World.Connection = RunService.RenderStepped:Connect(function()
+            local ok, err = pcall(Update)
+            if not ok then
+                warn("[Spotify] 3D lyrics error: " .. tostring(err))
+                Spotify:Set3DLyrics(false)
             end
         end)
 
         if CurrentTrack then LoadLyricsForTrack(CurrentTrack) end
     end
 
-    Lyr.Options = { Enabled = false, Size = 1, Distance = 13, Height = -1.8 }
+    Lyr.Options = { Enabled = false, Size = 1, Distance = 13, Height = -1.8,
+        Mode = "Scattered", Font = "GothamBlack", Color = "White" }
 
     function Lyr.BuildSettings()
         local path = SpotifyFolder .. "/settings.json"
@@ -7577,7 +7761,9 @@ function Library:CreateSpotifyPlayer()
             Size=UDim2.new(0.25,-8,0,14), BorderSizePixel=0,
             ZIndex=2,
         })
-        Items["SettingsScroll"] = New("Frame", {
+        Items["SettingsScroll"] = New("ScrollingFrame", {
+            CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y,
+            ScrollingDirection=Enum.ScrollingDirection.Y, ScrollBarThickness=2,
             Name="\0", Parent=Items["LyricsFrame"],
             Position=UDim2.new(0,8,0,28),
             Size=UDim2.new(1,-16,1,-36),
@@ -7614,7 +7800,7 @@ function Library:CreateSpotifyPlayer()
                 Show()
                 if key == "Enabled" then
                     Spotify:Set3DLyrics(Lyr.Options.Enabled)
-                elseif key == "Size" and Lyr.World then
+                elseif Lyr.World then
                     Spotify:Set3DLyrics(false)
                     Spotify:Set3DLyrics(true)
                 end
@@ -7627,6 +7813,9 @@ function Library:CreateSpotifyPlayer()
         Row(2, "Size", "Size", { { "Small", 0.7 }, { "Normal", 1 }, { "Large", 1.4 } })
         Row(3, "Distance", "Distance", { { "Near", 9 }, { "Normal", 13 }, { "Far", 20 } })
         Row(4, "Position", "Height", { { "Low", -3.5 }, { "Normal", -1.8 }, { "High", 2.5 } })
+        Row(5, "Style", "Mode", { { "Scattered", "Scattered" }, { "Centered", "Centered" } })
+        Row(6, "Font", "Font", { { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" } })
+        Row(7, "Color", "Color", { { "White", "White" }, { "Accent", "Accent" }, { "Rainbow", "Rainbow" } })
 
         Connect(Items["SettingsTab"].MouseButton1Click, function() SetSidebarTab("settings") end)
 
