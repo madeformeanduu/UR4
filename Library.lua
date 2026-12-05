@@ -4520,9 +4520,27 @@ function Library:CreateWindow(...)
             TabButton.BackgroundColor3 = Library.MainColor;
             Library.RegistryMap[TabButton].Properties.BackgroundColor3 = 'MainColor';
             Library:ApplyColorTransparency(TabButton);
-            TabFrame.Position = UDim2.fromOffset(0, 12);
+            TabFrame.Position = UDim2.fromOffset(0, 40);
             TabFrame.Visible = true;
-            Library:Tween(TabFrame, 0.25, { Position = UDim2.fromOffset(0, 0) });
+            Library:Tween(TabFrame, 0.4, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quart);
+
+            -- groupboxes and tabboxes pop in one after another
+            for _, Side in next, { LeftSide, RightSide } do
+                local Order = 0;
+                for _, Box in next, Side:GetChildren() do
+                    if Box:IsA('GuiObject') then
+                        local Scale = Box:FindFirstChild('PopScale') or Instance.new('UIScale');
+                        Scale.Name = 'PopScale';
+                        Scale.Scale = 0.8;
+                        Scale.Parent = Box;
+
+                        task.delay(Order * 0.06, function()
+                            Library:Tween(Scale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back);
+                        end);
+                        Order = Order + 1;
+                    end;
+                end;
+            end;
         end;
 
         function Tab:HideTab()
@@ -4757,8 +4775,8 @@ function Library:CreateWindow(...)
 
                 function Tab:Show()
                     if not Container.Visible then
-                        Container.Position = UDim2.new(0, 4, 0, 28);
-                        Library:Tween(Container, 0.22, { Position = UDim2.new(0, 4, 0, 20) });
+                        Container.Position = UDim2.new(0, 44, 0, 20);
+                        Library:Tween(Container, 0.35, { Position = UDim2.new(0, 4, 0, 20) }, Enum.EasingStyle.Quart);
                     end;
 
                     for _, Tab in next, Tabbox.Tabs do
