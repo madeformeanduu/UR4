@@ -6019,6 +6019,15 @@ TargetAimSettings:AddSlider('AimSmoothness', {
     Suffix = '',
 })
 
+TargetAimSettings:AddSlider('SilentAimHitChance', {
+    Text = 'Hit Chance',
+    Default = 100,
+    Min = 1,
+    Max = 100,
+    Rounding = 0,
+    Suffix = '%',
+})
+
 TargetAimSettings:AddDropdown('Mode', {
     Values = { 'Sticky', 'Auto Select', 'Target All' },
     Default = 'Sticky',
@@ -6029,6 +6038,44 @@ TargetAimSettings:AddDropdown('AimTargetPart', {
     Values = { 'Head', 'Torso', 'LeftArm', 'RightArm', 'LeftFoot', 'RightFoot' },
     Default = 'Head',
     Text = 'Target Part',
+})
+
+LeadSettings = _63:AddSettings({
+    Title = 'Aimbot Settings',
+    Width = 200,
+})
+
+LeadSettings:AddToggle('AimbotUnlockKO', {
+    Text = 'Unlock on K.O / Death',
+    Default = false,
+    Tooltip = 'Stops locking onto the target that is knocked or dead',
+})
+
+LeadSettings:AddSlider('AimLeadX', {
+    Text = 'X axis',
+    Default = 0,
+    Min = -10,
+    Max = 10,
+    Rounding = 1,
+    Suffix = ' studs',
+})
+
+LeadSettings:AddSlider('AimLeadY', {
+    Text = 'Y axis',
+    Default = 0,
+    Min = -10,
+    Max = 10,
+    Rounding = 1,
+    Suffix = ' studs',
+})
+
+LeadSettings:AddSlider('AimLeadZ', {
+    Text = 'Z axis',
+    Default = 0,
+    Min = -10,
+    Max = 10,
+    Rounding = 1,
+    Suffix = ' studs',
 })
 
 _62:AddToggle('ManipulatedText', {
@@ -21268,34 +21315,41 @@ if Options.VoidHideKeybind then
     end)
 end
 
-local function _216(input, processed)
+_216_kbCache = { raw = nil, kc = nil, mouse = nil }
+_216_voidCache = { raw = nil, kc = nil, mouse = nil }
+
+function _216(input, processed)
     if processed then return end
 
     do
-        local ok, err = pcall(function()
-            local kb = _104.keybind
-            if type(kb) ~= "string" or kb == "" then return end
-            local k = kb:upper()
-
-            if input.UserInputType == Enum.UserInputType.MouseButton1 and k == "MB1" then
+        ok, err = pcall(function()
+            kb = _104 and _104.keybind
+            if kb ~= _216_kbCache.raw then
+                _216_kbCache.raw = kb
+                _216_kbCache.kc = nil
+                _216_kbCache.mouse = nil
+                if type(kb) == "string" and kb ~= "" then
+                    k = kb:upper()
+                    if k == "MB1" then _216_kbCache.mouse = Enum.UserInputType.MouseButton1
+                    elseif k == "MB2" then _216_kbCache.mouse = Enum.UserInputType.MouseButton2
+                    elseif k == "MB3" then _216_kbCache.mouse = Enum.UserInputType.MouseButton3
+                    else
+                        okEnum, kc = pcall(function() return Enum.KeyCode[kb] end)
+                        if not okEnum or not kc then
+                            okEnum, kc = pcall(function() return Enum.KeyCode[kb:sub(1,1):upper() .. kb:sub(2):lower()] end)
+                        end
+                        if not okEnum or not kc then
+                            okEnum, kc = pcall(function() return Enum.KeyCode[k] end)
+                        end
+                        if okEnum and kc then _216_kbCache.kc = kc end
+                    end
+                end
+            end
+            if _216_kbCache.kc and input.KeyCode == _216_kbCache.kc then
                 _197(); return
             end
-            if input.UserInputType == Enum.UserInputType.MouseButton2 and k == "MB2" then
+            if _216_kbCache.mouse and input.UserInputType == _216_kbCache.mouse then
                 _197(); return
-            end
-            if input.UserInputType == Enum.UserInputType.MouseButton3 and k == "MB3" then
-                _197(); return
-            end
-
-            local okEnum, kc = pcall(function() return Enum.KeyCode[kb] end)
-            if not okEnum then
-                okEnum, kc = pcall(function() return Enum.KeyCode[kb:sub(1,1):upper() .. kb:sub(2):lower()] end)
-            end
-            if not okEnum then
-                okEnum, kc = pcall(function() return Enum.KeyCode[k] end)
-            end
-            if okEnum and kc and input.KeyCode == kc then
-                _197()
             end
         end)
         if not ok then
@@ -21304,44 +21358,45 @@ local function _216(input, processed)
     end
 
     do
-        local ok, err = pcall(function()
+        ok, err = pcall(function()
             if not Options or not Options.VoidHideKeybind then return end
-            local raw = Options.VoidHideKeybind.Value
-            if not raw then return end
-
-            if typeof(raw) == "EnumItem" then
-                if input.KeyCode == raw then _147() end
-                return
-            end
-
-            local s = tostring(raw)
-            s = s:gsub("^%s+", ""):gsub("%s+$", "")
-            if s == "" then return end
-            local cleaned = s:lower():gsub("enum%.keycode%.", "")
-            local up = cleaned:upper()
-
-            if input.UserInputType == Enum.UserInputType.MouseButton1 and up == "MB1" then
-                _147(); return
-            end
-            if input.UserInputType == Enum.UserInputType.MouseButton2 and up == "MB2" then
-                _147(); return
-            end
-            if input.UserInputType == Enum.UserInputType.MouseButton3 and up == "MB3" then
-                _147(); return
-            end
-
-            local candidates = { s, cleaned, up }
-            for _, name in ipairs(candidates) do
-                local okEnum, kc = pcall(function() return Enum.KeyCode[name] end)
-                if okEnum and kc and input.KeyCode == kc then
-                    _147()
-                    return
+            raw = Options.VoidHideKeybind.Value
+            if raw ~= _216_voidCache.raw then
+                _216_voidCache.raw = raw
+                _216_voidCache.kc = nil
+                _216_voidCache.mouse = nil
+                if raw then
+                    if typeof(raw) == "EnumItem" then
+                        _216_voidCache.kc = raw
+                    else
+                        s = tostring(raw):gsub("^%s+", ""):gsub("%s+$", "")
+                        if s ~= "" then
+                            cleaned = s:lower():gsub("enum%.keycode%.", "")
+                            up = cleaned:upper()
+                            if up == "MB1" then _216_voidCache.mouse = Enum.UserInputType.MouseButton1
+                            elseif up == "MB2" then _216_voidCache.mouse = Enum.UserInputType.MouseButton2
+                            elseif up == "MB3" then _216_voidCache.mouse = Enum.UserInputType.MouseButton3
+                            else
+                                candidates = { s, cleaned, up }
+                                for _, name in ipairs(candidates) do
+                                    okEnum, kc = pcall(function() return Enum.KeyCode[name] end)
+                                    if okEnum and kc then _216_voidCache.kc = kc break end
+                                end
+                                if not _216_voidCache.kc then
+                                    title = s:sub(1,1):upper() .. s:sub(2):lower()
+                                    okEnum, kc = pcall(function() return Enum.KeyCode[title] end)
+                                    if okEnum and kc then _216_voidCache.kc = kc end
+                                end
+                            end
+                        end
+                    end
                 end
             end
-            local title = s:sub(1,1):upper() .. s:sub(2):lower()
-            local okEnum, kc = pcall(function() return Enum.KeyCode[title] end)
-            if okEnum and kc and input.KeyCode == kc then
-                _147()
+            if _216_voidCache.kc and input.KeyCode == _216_voidCache.kc then
+                _147(); return
+            end
+            if _216_voidCache.mouse and input.UserInputType == _216_voidCache.mouse then
+                _147(); return
             end
         end)
         if not ok then
@@ -21351,7 +21406,12 @@ local function _216(input, processed)
 end
 
 if _130 then
-    _G._SilentInputConn = _54.InputBegan:Connect(_216)
+    _G._SilentInputConn = _54.InputBegan:Connect(function(input, processed)
+        ok, err = pcall(_216, input, processed)
+        if not ok then
+            warn("[silent aim] input handler error: " .. tostring(err))
+        end
+    end)
 end
 
 if _128 then
@@ -21547,6 +21607,11 @@ if _130 then
     end)
 end
 
+Options.SilentAimHitChance:OnChanged(function(value)
+    if _104 then
+        _104.hitchance = value
+    end
+end)
 Core = Core or {}
 
 Core.parts = Core.parts or {
@@ -21561,6 +21626,12 @@ Core.parts = Core.parts or {
 
 Core.wall    = false
 Core.enabled = false
+Core.bound   = false
+Core.lastError = nil
+
+Core.leadX = 0
+Core.leadY = 0
+Core.leadZ = 0
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -21576,6 +21647,7 @@ local Fallback = {
 }
 
 function matches(name, set)
+    if not name then return false end
     for sel in pairs(set) do
         if sel == name or Fallback[sel] == name then
             return true
@@ -21587,17 +21659,33 @@ end
 function alive(player, minHp)
     if not player or player.Parent ~= Players then return nil end
     local char = player.Character
-    if not char then return nil end
+    if not char or not char.Parent then return nil end
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health <= (minHp or 0) then return nil end
+
+    if _G.AimbotUnlockKO ~= false then
+        local be = char:FindFirstChild("BodyEffects")
+        if be then
+            local ko = be:FindFirstChild("K.O")
+            local dead = be:FindFirstChild("Dead")
+            if (ko and ko.Value == true) or (dead and dead.Value == true) then
+                return nil
+            end
+        end
+    end
+
     return char, hum
 end
 
 function Core.visible(c, part, char)
     local myChar = LocalPlayer.Character
+    if not part or not part.Parent then return false end
     rayParams.FilterDescendantsInstances = { myChar, char }
     local origin = c.CFrame.Position
-    return workspace:Raycast(origin, part.Position - origin, rayParams) == nil
+    local dir = part.Position - origin
+    if dir.Magnitude < 0.001 then return true end
+    local hit = workspace:Raycast(origin, dir, rayParams)
+    return hit == nil
 end
 
 function resolvePart(c, player)
@@ -21629,6 +21717,28 @@ function resolvePart(c, player)
     return char, best
 end
 
+function Core.getLeadOffset(part)
+    local char = part.Parent
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return Vector3.zero end
+
+    local right = hrp.CFrame.RightVector
+    local up = hrp.CFrame.UpVector
+    local look = hrp.CFrame.LookVector
+
+    local leadX = right * Core.leadX
+    local leadY = up * Core.leadY
+    local leadZ = look * Core.leadZ
+
+    return leadX + leadY + leadZ
+end
+
+function Core.predict(part)
+    local pos = part.Position
+    pos = pos + Core.getLeadOffset(part)
+    return pos
+end
+
 function Core.step(dt)
     local c = workspace.CurrentCamera
     if not c then return end
@@ -21643,11 +21753,7 @@ function Core.step(dt)
 
     if Core.wall and not Core.visible(c, part, char) then return end
 
-    local targetPos = part.Position
-    local vel = part.AssemblyLinearVelocity
-    if vel then
-        targetPos = targetPos + vel * 0.03
-    end
+    local targetPos = Core.predict(part)
 
     local s = _G.AimSmoothness or 0.25
     local goal = CFrame.new(c.CFrame.Position, targetPos)
@@ -21660,11 +21766,301 @@ function Core.step(dt)
     end
 end
 
-RunService:BindToRenderStep("localcameraforus", Enum.RenderPriority.Camera.Value + 1, function(dt)
-    if _G.AimMethod ~= 'Aimbot' then return end
-    Core.enabled = _104.active and true or false
-    local ok, err = pcall(Core.step, dt or (1/60))
-    if not ok then warn("[aimbot] " .. tostring(err)) end
+function Core.bind()
+    if Core.bound then return end
+    Core.bound = true
+    local ok, err = pcall(function()
+        RunService:BindToRenderStep("localcameraforus", Enum.RenderPriority.Camera.Value + 1, function(dt)
+            if _G.AimMethod ~= 'Aimbot' then return end
+            if _104 and _104.active then
+                Core.enabled = true
+            else
+                Core.enabled = false
+                return
+            end
+            local ok2, err2 = pcall(Core.step, dt or (1/60))
+            if not ok2 then
+                Core.lastError = tostring(err2)
+            end
+        end)
+    end)
+    if not ok then
+        Core.bound = false
+        Core.lastError = tostring(err)
+    end
+end
+
+function Core.unbind()
+    if not Core.bound then return end
+    pcall(function()
+        RunService:UnbindFromRenderStep("localcameraforus")
+    end)
+    Core.bound = false
+end
+
+if not Core.renderConn then
+    Core.bind()
+end
+
+Options.AimSmoothness:OnChanged(function()
+    _G.AimSmoothness = Options.AimSmoothness.Value
+end)
+
+Options.AimLeadX:OnChanged(function()
+    Core.leadX = Options.AimLeadX.Value
+end)
+
+Options.AimLeadY:OnChanged(function()
+    Core.leadY = Options.AimLeadY.Value
+end)
+
+Options.AimLeadZ:OnChanged(function()
+    Core.leadZ = Options.AimLeadZ.Value
+end)
+
+Toggles.AimbotUnlockKO:OnChanged(function(v)
+    _G.AimbotUnlockKO = v
+end)
+
+if TriggerbotConn then
+    pcall(function() TriggerbotConn:Disconnect() end)
+end
+TriggerbotConn = nil
+TriggerbotDist = 350
+TriggerbotDistSq = 350 * 350
+TriggerbotWall = false
+TriggerbotEnabled = false
+TriggerbotDelay = 0
+TriggerbotDelaySec = 0
+TriggerbotLastShot = 0
+TriggerbotTool = nil
+TriggerbotHRP = nil
+TriggerbotMouse = nil
+TriggerbotLastPart = nil
+TriggerbotLastPlayer = nil
+TriggerbotFilterTarget = nil
+TriggerbotFilterMine = nil
+TriggerbotLastErr = nil
+TriggerbotLastErrAt = 0
+TriggerbotCache = setmetatable({}, { __mode = "k" })
+TriggerbotFilter = {}
+TriggerbotRayParams = RaycastParams.new()
+TriggerbotRayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+function triggerbotInfo(player, char, e, be)
+    char = player.Character
+    if not char or not char.Parent then return nil end
+
+    e = TriggerbotCache[player]
+    if not e or e.char ~= char then
+        e = { char = char }
+        TriggerbotCache[player] = e
+    end
+
+    if not e.hum or e.hum.Parent ~= char then
+        e.hum = char:FindFirstChildOfClass("Humanoid")
+        if not e.hum then return nil end
+    end
+    if e.hum.Health <= 0 then return nil end
+
+    if not e.hrp or e.hrp.Parent ~= char then
+        e.hrp = char:FindFirstChild("HumanoidRootPart")
+    end
+    if not e.head or e.head.Parent ~= char then
+        e.head = char:FindFirstChild("Head")
+    end
+    if not e.hrp or not e.head then return nil end
+
+    if not e.be or e.be.Parent ~= char then
+        e.be = char:FindFirstChild("BodyEffects")
+    end
+    be = e.be
+    if be then
+        if not e.ko or e.ko.Parent ~= be then
+            e.ko = be:FindFirstChild("K.O")
+        end
+        if not e.dead or e.dead.Parent ~= be then
+            e.dead = be:FindFirstChild("Dead")
+        end
+        if (e.ko and e.ko.Value == true) or (e.dead and e.dead.Value == true) then
+            return nil
+        end
+    end
+
+    return e
+end
+
+function triggerbotCheckTarget(cam, myChar, player, e, d, origin)
+    if not player or player == LocalPlayer or player.Parent ~= Players then return false end
+
+    e = triggerbotInfo(player)
+    if not e then return false end
+
+    d = TriggerbotHRP.Position - e.hrp.Position
+    if d:Dot(d) > TriggerbotDistSq then return false end
+
+    if TriggerbotWall then
+        if e.char ~= TriggerbotFilterTarget or myChar ~= TriggerbotFilterMine then
+            TriggerbotFilter[1] = myChar
+            TriggerbotFilter[2] = e.char
+            TriggerbotRayParams.FilterDescendantsInstances = TriggerbotFilter
+            TriggerbotFilterTarget = e.char
+            TriggerbotFilterMine = myChar
+        end
+        origin = cam.CFrame.Position
+        if workspace:Raycast(origin, e.head.Position - origin, TriggerbotRayParams) then
+            return false
+        end
+    end
+
+    return true
+end
+
+function triggerbotFire(tool)
+    if pcall(tool.Activate, tool) then
+        TriggerbotLastShot = os.clock()
+        return true
+    end
+    return false
+end
+
+function triggerbotStep(myChar, cam, selected, targetPart, player, model)
+    if TriggerbotDelaySec > 0 and os.clock() - TriggerbotLastShot < TriggerbotDelaySec then
+        return
+    end
+
+    myChar = LocalPlayer.Character
+    if not myChar then return end
+
+    if not TriggerbotTool or TriggerbotTool.Parent ~= myChar then
+        TriggerbotTool = myChar:FindFirstChildWhichIsA("Tool")
+        if not TriggerbotTool then return end
+    end
+
+    if not TriggerbotHRP or TriggerbotHRP.Parent ~= myChar then
+        TriggerbotHRP = myChar:FindFirstChild("HumanoidRootPart")
+        if not TriggerbotHRP then return end
+    end
+
+    cam = workspace.CurrentCamera
+    if not cam then return end
+
+    selected = _104 and _104.targetplayer
+    if selected and selected ~= LocalPlayer then
+        if triggerbotCheckTarget(cam, myChar, selected) then
+            if triggerbotFire(TriggerbotTool) then return end
+        end
+    end
+
+    if not TriggerbotMouse then
+        TriggerbotMouse = LocalPlayer:GetMouse()
+    end
+
+    targetPart = TriggerbotMouse.Target
+    if not targetPart then return end
+
+    if targetPart ~= TriggerbotLastPart then
+        TriggerbotLastPart = targetPart
+        model = targetPart:FindFirstAncestorOfClass("Model")
+        TriggerbotLastPlayer = model and Players:GetPlayerFromCharacter(model) or nil
+    end
+
+    player = TriggerbotLastPlayer
+    if player and triggerbotCheckTarget(cam, myChar, player) then
+        triggerbotFire(TriggerbotTool)
+    end
+end
+
+function triggerbotOnFrame(dt, ok, err, msg, now)
+    ok, err = pcall(triggerbotStep)
+    if not ok then
+        msg = tostring(err)
+        now = os.clock()
+        if msg ~= TriggerbotLastErr or now - TriggerbotLastErrAt > 5 then
+            TriggerbotLastErr = msg
+            TriggerbotLastErrAt = now
+            warn("[Triggerbot] " .. msg)
+        end
+    end
+end
+
+function toggleTriggerbot(state)
+    TriggerbotEnabled = state
+    if TriggerbotConn then
+        pcall(function() TriggerbotConn:Disconnect() end)
+        TriggerbotConn = nil
+    end
+    TriggerbotTool = nil
+    TriggerbotHRP = nil
+    TriggerbotLastPart = nil
+    TriggerbotLastPlayer = nil
+    TriggerbotFilterTarget = nil
+    TriggerbotFilterMine = nil
+    if state then
+        TriggerbotConn = RunService.Heartbeat:Connect(triggerbotOnFrame)
+    end
+end
+
+_78:AddToggle('TriggerbotEnabled', {
+    Text = 'Triggerbot',
+    Default = false,
+    Tooltip = 'shoots for u',
+})
+
+_78:AddSlider('TriggerbotDist', {
+    Text = 'Max Distance',
+    Default = 350,
+    Min = 1,
+    Max = 350,
+    Rounding = 0,
+    Suffix = ' studs',
+})
+
+_78:AddSlider('TriggerbotDelay', {
+    Text = 'Shot Delay',
+    Default = 0,
+    Min = 0,
+    Max = 1000,
+    Rounding = 0,
+    Suffix = ' ms',
+})
+
+_78:AddToggle('TriggerbotWall', {
+    Text = 'Wall Check',
+    Default = false,
+    Tooltip = 'checks if u are behind a wall',
+})
+
+Toggles.TriggerbotEnabled:OnChanged(function(v)
+    toggleTriggerbot(v)
+end)
+
+Options.TriggerbotDist:OnChanged(function(v)
+    TriggerbotDist = v
+    TriggerbotDistSq = v * v
+end)
+
+Options.TriggerbotDelay:OnChanged(function(v)
+    TriggerbotDelay = v
+    TriggerbotDelaySec = v / 1000
+end)
+
+Toggles.TriggerbotWall:OnChanged(function(v)
+    TriggerbotWall = v
+    TriggerbotFilterTarget = nil
+end)
+
+_48:OnUnload(function()
+    if TriggerbotConn then
+        pcall(function() TriggerbotConn:Disconnect() end)
+        TriggerbotConn = nil
+    end
+    TriggerbotEnabled = false
+    TriggerbotTool = nil
+    TriggerbotHRP = nil
+    TriggerbotLastPart = nil
+    TriggerbotLastPlayer = nil
+    TriggerbotCache = setmetatable({}, { __mode = "k" })
 end)
 
 --# Renderer
@@ -23886,63 +24282,113 @@ _52.Heartbeat:Connect(function()
 end)
 
 RS = game:GetService("ReplicatedStorage")
+Players = game:GetService("Players")
 
-function zX9_HandleIncomingBullet(...)
-    local args = {...}
-    local msg = args[1]
-    
-    if msg == "ClientBullet" or msg == "Bullet" or msg == "Hit" or msg == "Damage" or msg == "ClientHit" then
-        local attackerChar = args[2]
-        local tool = args[3]
+_104 = _104 or {}
+_104.lastAttackerName = _104.lastAttackerName or "?"
+_104.lastWeaponName = _104.lastWeaponName or "?"
 
-        if attackerChar and attackerChar:IsA("Model") then
-            local attackerPlayer = game:GetService("Players"):GetPlayerFromCharacter(attackerChar)
-            if attackerPlayer then
-                _104.lastAttackerName = attackerPlayer.DisplayName .. " (" .. attackerPlayer.Name .. ")"
-            else
-                _104.lastAttackerName = attackerChar.Name
-            end
+zX9_LastBulletT = 0
+zX9_BulletCooldown = 0.05
+zX9_HandlingBullet = false
+zX9_Connected = {}
+
+function zX9_ProcessBullet(zX9_Args)
+    zX9_Msg = zX9_Args[1]
+    if zX9_Msg ~= "ClientBullet" and zX9_Msg ~= "Bullet" and zX9_Msg ~= "Hit"
+        and zX9_Msg ~= "Damage" and zX9_Msg ~= "ClientHit" then
+        return
+    end
+
+    zX9_AttackerChar = zX9_Args[2]
+    if zX9_AttackerChar and typeof(zX9_AttackerChar) == "Instance" and zX9_AttackerChar:IsA("Model") then
+        zX9_AttackerPlayer = Players:GetPlayerFromCharacter(zX9_AttackerChar)
+        if zX9_AttackerPlayer then
+            _104.lastAttackerName = zX9_AttackerPlayer.DisplayName .. " (" .. zX9_AttackerPlayer.Name .. ")"
+        else
+            _104.lastAttackerName = zX9_AttackerChar.Name
         end
+    end
 
-        if tool and tool:IsA("BasePart") and tool.Parent and tool.Parent:IsA("Tool") then
-            _104.lastWeaponName = tool.Parent.Name
-        end
+    zX9_Tool = zX9_Args[3]
+    if zX9_Tool and typeof(zX9_Tool) == "Instance" and zX9_Tool:IsA("BasePart")
+        and zX9_Tool.Parent and zX9_Tool.Parent:IsA("Tool") then
+        _104.lastWeaponName = zX9_Tool.Parent.Name
     end
 end
 
+function zX9_HandleIncomingBullet(...)
+    zX9_Now = os.clock()
+    if zX9_Now - zX9_LastBulletT < zX9_BulletCooldown then
+        return
+    end
+    zX9_LastBulletT = zX9_Now
+
+    if zX9_HandlingBullet then
+        return
+    end
+    zX9_HandlingBullet = true
+
+    zX9_Args = { ... }
+    task.defer(function()
+        zX9_Ok, zX9_Err = pcall(zX9_ProcessBullet, zX9_Args)
+        if not zX9_Ok then
+            warn("[BulletHandler] " .. tostring(zX9_Err):sub(1, 200))
+        end
+        zX9_HandlingBullet = false
+    end)
+end
+
+function zX9_TryConnect(zX9_Remote)
+    if not zX9_Remote then
+        return
+    end
+    if not zX9_Remote:IsA("RemoteEvent") and not zX9_Remote:IsA("UnreliableRemoteEvent") then
+        return
+    end
+    if zX9_Connected[zX9_Remote] then
+        return
+    end
+    zX9_Connected[zX9_Remote] = true
+    zX9_Remote.OnClientEvent:Connect(zX9_HandleIncomingBullet)
+end
+
 task.spawn(function()
-    local MainRemotes = RS:WaitForChild("MainRemotes", 10)
-    local MainEvent = MainRemotes and MainRemotes:FindFirstChild("MainRemoteEvent")
-    if MainEvent then
-        MainEvent.OnClientEvent:Connect(zX9_HandleIncomingBullet)
+    zX9_MainRemotes = RS:WaitForChild("MainRemotes", 10)
+    zX9_MainEvent = zX9_MainRemotes and zX9_MainRemotes:FindFirstChild("MainRemoteEvent")
+    zX9_TryConnect(zX9_MainEvent)
+
+    zX9_GameRemotes = RS:WaitForChild("GameRemotes", 10)
+    zX9_MainGameEvent = zX9_GameRemotes and zX9_GameRemotes:FindFirstChild("MainGameEvent")
+    zX9_TryConnect(zX9_MainGameEvent)
+
+    zX9_Remotes = RS:WaitForChild("Remotes", 10)
+    zX9_CombatEvent = zX9_Remotes and zX9_Remotes:FindFirstChild("CombatEvent")
+    zX9_TryConnect(zX9_CombatEvent)
+
+    zX9_Events = RS:WaitForChild("Events", 10)
+    zX9_MainServerEvent = zX9_Events and zX9_Events:FindFirstChild("MainServerEvent")
+    zX9_TryConnect(zX9_MainServerEvent)
+
+    zX9_Ok, zX9_Descendants = pcall(function() return RS:GetDescendants() end)
+    if not zX9_Ok or not zX9_Descendants then
+        return
     end
 
-    local GameRemotes = RS:WaitForChild("GameRemotes", 10)
-    local MainGameEvent = GameRemotes and GameRemotes:FindFirstChild("MainGameEvent")
-    if MainGameEvent then
-        MainGameEvent.OnClientEvent:Connect(zX9_HandleIncomingBullet)
-    end
-
-    local Remotes = RS:WaitForChild("Remotes", 10)
-    local CombatEvent = Remotes and Remotes:FindFirstChild("CombatEvent")
-    if CombatEvent then
-        CombatEvent.OnClientEvent:Connect(zX9_HandleIncomingBullet)
-    end
-
-    local Events = RS:WaitForChild("Events", 10)
-    local MainServerEvent = Events and Events:FindFirstChild("MainServerEvent")
-    if MainServerEvent then
-        MainServerEvent.OnClientEvent:Connect(zX9_HandleIncomingBullet)
-    end
-
-    for _, obj in ipairs(RS:GetDescendants()) do
-        if obj:IsA("RemoteEvent") or obj:IsA("UnreliableRemoteEvent") then
-            if obj ~= MainEvent and obj ~= MainGameEvent and obj ~= CombatEvent and obj ~= MainServerEvent then
-                local name = obj.Name:lower()
-                if name:find("main") or name:find("combat") or name:find("weapon") or name:find("shoot") or name:find("hit") or name:find("damage") or name:find("bullet") then
-                    obj.OnClientEvent:Connect(zX9_HandleIncomingBullet)
+    for zX9_I = 1, #zX9_Descendants do
+        zX9_Obj = zX9_Descendants[zX9_I]
+        if zX9_Obj:IsA("RemoteEvent") or zX9_Obj:IsA("UnreliableRemoteEvent") then
+            if not zX9_Connected[zX9_Obj] then
+                zX9_Name = zX9_Obj.Name:lower()
+                if zX9_Name:find("main") or zX9_Name:find("combat") or zX9_Name:find("weapon")
+                    or zX9_Name:find("shoot") or zX9_Name:find("hit")
+                    or zX9_Name:find("damage") or zX9_Name:find("bullet") then
+                    zX9_TryConnect(zX9_Obj)
                 end
             end
+        end
+        if zX9_I % 50 == 0 then
+            task.wait()
         end
     end
 end)
