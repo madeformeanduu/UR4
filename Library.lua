@@ -366,7 +366,7 @@ function Library:MakeDraggable(Instance, Cutoff)
 
     Instance.InputBegan:Connect(function(Input)
         if IsClick(Input) then
-            if Library:MouseIsOverOpenedFrame() then return end
+            if Library:MouseIsOverOpenedFrame(Instance) then return end
             local ObjPos = Vector2.new(
                 Mouse.X - Instance.AbsolutePosition.X,
                 Mouse.Y - Instance.AbsolutePosition.Y
@@ -427,7 +427,7 @@ function Library:AddToolTip(InfoStr, HoverInstance)
     local IsHovering = false
 
     HoverInstance.MouseEnter:Connect(function()
-        if Library:MouseIsOverOpenedFrame() then
+        if Library:MouseIsOverOpenedFrame(HoverInstance) then
             return
         end
 
@@ -441,10 +441,6 @@ function Library:AddToolTip(InfoStr, HoverInstance)
             Tooltip.Position = UDim2.fromOffset(Mouse.X + 15, Mouse.Y + 12)
         end
     end)
-
-        if Library:MouseIsOverOpenedFrame(nil, true) then
-        return
-    end
 
     HoverInstance.MouseLeave:Connect(function()
         IsHovering = false
@@ -478,31 +474,38 @@ function Library:OnHighlight(HighlightInstance, Instance, Properties, Properties
     end)
 end;
 
+-- Ctx is the GuiObject being interacted with. Anything inside a settings popup
+-- (or inside a parent of a nested popup) is never blocked by that popup.
 function Library:MouseIsOverOpenedFrame(Ctx, IgnorePopups)
     for Frame, _ in next, Library.OpenedFrames do
-        local AbsPos, AbsSize = Frame.AbsolutePosition, Frame.AbsoluteSize;
-
-        if Mouse.X >= AbsPos.X and Mouse.X <= AbsPos.X + AbsSize.X
-            and Mouse.Y >= AbsPos.Y and Mouse.Y <= AbsPos.Y + AbsSize.Y then
+        if Library:IsMouseOverFrame(Frame) then
             return true;
         end;
     end;
 
-    if not IgnorePopups then
+    if IgnorePopups then
+        return false;
+    end;
+
+    local Allowed = {};
+
+    if typeof(Ctx) == 'Instance' then
         for _, Menu in next, Library.SettingsMenus do
-            if Menu.Opened and Library:IsMouseOverFrame(Menu.Outer) then
-                -- elements that live inside this popup (Ctx chain) are allowed
-                local Inside, Walk, Guard = false, Ctx, 0;
+            if Ctx:IsDescendantOf(Menu.Outer) then
+                local Walk, Guard = Menu, 0;
                 while Walk and Guard < 16 do
                     Guard = Guard + 1;
-                    if Walk == Menu then Inside = true; break; end;
-                    Walk = Walk.ParentBox;
+                    Allowed[Walk] = true;
+                    Walk = Walk.ParentSettings;
                 end;
-
-                if not Inside then
-                    return true;
-                end;
+                break;
             end;
+        end;
+    end;
+
+    for _, Menu in next, Library.SettingsMenus do
+        if Menu.Opened and not Allowed[Menu] and Library:IsMouseOverFrame(Menu.Outer) then
+            return true;
         end;
     end;
 
@@ -877,9 +880,13 @@ do
             Parent = ScreenGui,
         });
 
-        DisplayFrame:GetPropertyChangedSignal('AbsolutePosition'):Connect(function()
+        local function UpdatePickerPosition()
+            if not PickerFrameOuter.Visible then return end
             PickerFrameOuter.Position = UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18);
-        end)
+        end
+
+        DisplayFrame:GetPropertyChangedSignal('AbsolutePosition'):Connect(UpdatePickerPosition)
+        PickerFrameOuter:GetPropertyChangedSignal('Visible'):Connect(UpdatePickerPosition)
 
         local PickerFrameInner = Library:Create('Frame', {
             BackgroundColor3 = Library.BackgroundColor;
@@ -1109,6 +1116,7 @@ do
             });
 
             local function updateMenuPosition()
+                if not ContextMenu.Container.Visible then return end
                 ContextMenu.Container.Position = UDim2.fromOffset(
                     (DisplayFrame.AbsolutePosition.X + DisplayFrame.AbsoluteSize.X) + 4,
                     DisplayFrame.AbsolutePosition.Y + 1
@@ -1130,6 +1138,7 @@ do
             end
 
             DisplayFrame:GetPropertyChangedSignal('AbsolutePosition'):Connect(updateMenuPosition)
+            ContextMenu.Container:GetPropertyChangedSignal('Visible'):Connect(updateMenuPosition)
             ContextMenu.Inner.Layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(updateMenuSize)
 
             task.spawn(updateMenuPosition)
@@ -1346,14 +1355,14 @@ do
         end);
 
         DisplayFrame.InputBegan:Connect(function(Input)
-            if IsClick(Input) and not Library:MouseIsOverOpenedFrame() then
+            if IsClick(Input) and not Library:MouseIsOverOpenedFrame(DisplayFrame) then
                 if PickerFrameOuter.Visible then
                     ColorPicker:Hide()
                 else
                     ContextMenu:Hide()
                     ColorPicker:Show()
                 end;
-            elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame() then
+            elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame(DisplayFrame) then
                 ContextMenu:Show()
                 ColorPicker:Hide()
             end
@@ -1484,9 +1493,13 @@ do
             Parent = ScreenGui;
         });
 
-        ToggleLabel:GetPropertyChangedSignal('AbsolutePosition'):Connect(function()
+        local function UpdateModePosition()
+            if not ModeSelectOuter.Visible then return end;
             ModeSelectOuter.Position = UDim2.fromOffset(ToggleLabel.AbsolutePosition.X + ToggleLabel.AbsoluteSize.X + 4, ToggleLabel.AbsolutePosition.Y + 1);
-        end);
+        end;
+
+        ToggleLabel:GetPropertyChangedSignal('AbsolutePosition'):Connect(UpdateModePosition);
+        ModeSelectOuter:GetPropertyChangedSignal('Visible'):Connect(UpdateModePosition);
 
         local ModeSelectInner = Library:Create('Frame', {
             BackgroundColor3 = Library.BackgroundColor;
@@ -1652,13 +1665,13 @@ do
         PickOuter.InputBegan:Connect(function(Input)
             -- [TOUCH] no keyboard on touch: tapping the box toggles the mode menu
             if Input.UserInputType == Enum.UserInputType.Touch then
-                if not Library:MouseIsOverOpenedFrame() then
+                if not Library:MouseIsOverOpenedFrame(PickOuter) then
                     ModeSelectOuter.Visible = not ModeSelectOuter.Visible
                 end
                 return
             end
 
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame(PickOuter) then
                 Picking = true;
 
                 DisplayLabel.Text = '';
@@ -1712,7 +1725,7 @@ do
 
                     Event:Disconnect();
                 end);
-            elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame() then
+            elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame(PickOuter) then
                 ModeSelectOuter.Visible = true;
             end;
         end);
@@ -1904,11 +1917,20 @@ do
             Name = 'SettingsMenu';
             BackgroundColor3 = Color3.new(0, 0, 0);
             BorderColor3 = Color3.new(0, 0, 0);
-            Active = true; -- sinks clicks so nothing underneath reacts
             Size = UDim2.fromOffset(Width, 24);
             Visible = false;
             ZIndex = 10;
             Parent = ScreenGui;
+        });
+
+        -- invisible button underneath the contents: stops clicks reaching what is behind
+        Library:Create('TextButton', {
+            BackgroundTransparency = 1;
+            Size = UDim2.new(1, 0, 1, 0);
+            Text = '';
+            AutoButtonColor = false;
+            ZIndex = 10;
+            Parent = PopupOuter;
         });
 
         local PopupInner = Library:Create('Frame', {
@@ -2102,7 +2124,7 @@ do
         end;
 
         GearOuter.InputBegan:Connect(function(Input)
-            if IsClick(Input) and not Library:MouseIsOverOpenedFrame() then
+            if IsClick(Input) and not Library:MouseIsOverOpenedFrame(GearOuter) then
                 Settings:Toggle();
             end;
         end);
@@ -2122,7 +2144,7 @@ do
             end;
 
             -- color pickers / dropdown lists belonging to the popup count as "inside"
-            if Library:MouseIsOverOpenedFrame() then
+            if Library:MouseIsOverOpenedFrame(nil, true) then
                 return;
             end;
 
@@ -2319,7 +2341,7 @@ do
             end
 
             local function ValidateClick(Input)
-                if Library:MouseIsOverOpenedFrame() then
+                if Library:MouseIsOverOpenedFrame(Button.Outer) then
                     return false
                 end
 
@@ -2745,7 +2767,14 @@ do
 
         ToggleLabel.ChildAdded:Connect(function(Child)
             if Child:IsA('GuiObject') then
-                Child:GetPropertyChangedSignal('AbsolutePosition'):Connect(UpdateRegion);
+                local LastOffset;
+                Child:GetPropertyChangedSignal('AbsolutePosition'):Connect(function()
+                    local Offset = Child.AbsolutePosition.X - ToggleOuter.AbsolutePosition.X;
+                    if Offset ~= LastOffset then
+                        LastOffset = Offset;
+                        UpdateRegion();
+                    end;
+                end);
                 Child:GetPropertyChangedSignal('Visible'):Connect(UpdateRegion);
                 task.defer(UpdateRegion);
             end;
@@ -2797,7 +2826,7 @@ do
 
         ToggleRegion.InputBegan:Connect(function(Input)
             if IsClick(Input)
-                and not Library:MouseIsOverOpenedFrame(Groupbox)
+                and not Library:MouseIsOverOpenedFrame(ToggleRegion)
                 and not MouseOverAddon() then
                 Toggle:SetValue(not Toggle.Value)
                 Library:AttemptSave();
@@ -2987,7 +3016,7 @@ do
         end;
 
         SliderInner.InputBegan:Connect(function(Input)
-            if IsClick(Input) and not Library:MouseIsOverOpenedFrame() then
+            if IsClick(Input) and not Library:MouseIsOverOpenedFrame(SliderInner) then
                 local mPos = Mouse.X;
                 local gPos = Fill.Size.X.Offset;
                 local Diff = mPos - (Fill.AbsolutePosition.X + gPos);
@@ -3167,6 +3196,7 @@ do
         });
 
         local function RecalculateListPosition()
+            if not ListOuter.Visible then return end;
             ListOuter.Position = UDim2.fromOffset(DropdownOuter.AbsolutePosition.X, DropdownOuter.AbsolutePosition.Y + DropdownOuter.Size.Y.Offset + 1);
         end;
 
@@ -3178,6 +3208,7 @@ do
         RecalculateListSize();
 
         DropdownOuter:GetPropertyChangedSignal('AbsolutePosition'):Connect(RecalculateListPosition);
+        ListOuter:GetPropertyChangedSignal('Visible'):Connect(RecalculateListPosition);
 
         local ListInner = Library:Create('Frame', {
             BackgroundColor3 = Library.MainColor;
@@ -3422,7 +3453,7 @@ do
         end;
 
         DropdownOuter.InputBegan:Connect(function(Input)
-            if IsClick(Input) and not Library:MouseIsOverOpenedFrame() then
+            if IsClick(Input) and not Library:MouseIsOverOpenedFrame(DropdownOuter) then
                 if ListOuter.Visible then
                     Dropdown:CloseDropdown();
                 else
@@ -3431,8 +3462,8 @@ do
             end;
         end);
 
-        InputService.InputBegan:Connect(function(Input)
-            if IsClick(Input) then
+        Library:GiveSignal(InputService.InputBegan:Connect(function(Input)
+            if ListOuter.Visible and IsClick(Input) then
                 local AbsPos, AbsSize = ListOuter.AbsolutePosition, ListOuter.AbsoluteSize;
 
                 if Mouse.X < AbsPos.X or Mouse.X > AbsPos.X + AbsSize.X
@@ -3441,7 +3472,7 @@ do
                     Dropdown:CloseDropdown();
                 end;
             end;
-        end);
+        end));
 
         Dropdown:BuildDropdownList();
         Dropdown:Display();
@@ -4722,7 +4753,7 @@ function Library:CreateWindow(...)
                 end;
 
                 Button.InputBegan:Connect(function(Input)
-                    if IsClick(Input) and not Library:MouseIsOverOpenedFrame() then
+                    if IsClick(Input) and not Library:MouseIsOverOpenedFrame(Button) then
                         Tab:Show();
                         Tab:Resize();
                     end;
@@ -4758,7 +4789,7 @@ function Library:CreateWindow(...)
         end;
 
         TabButton.InputBegan:Connect(function(Input)
-            if IsClick(Input) then
+            if IsClick(Input) and not Library:MouseIsOverOpenedFrame(TabButton) then
                 Tab:ShowTab();
             end;
         end);
