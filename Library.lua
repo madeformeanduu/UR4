@@ -4946,9 +4946,10 @@ end;
 
 Players.PlayerAdded:Connect(OnPlayerChange);
 Players.PlayerRemoving:Connect(OnPlayerChange);
-
 function Library:CreateSpotifyPlayer()
     local Spotify = {}
+    local HttpService       = game:GetService("HttpService")
+    local TweenService      = game:GetService("TweenService")
     local InputService      = UserInputService
     local UserInputService  = UserInputService
     local Players           = game:GetService("Players")
@@ -4964,10 +4965,23 @@ function Library:CreateSpotifyPlayer()
     local CacheFolder   = SpotifyFolder .. "/Cache"
     local TokenPath     = (Library.Directory or "spotifyforRawr") .. "/token.txt"
     local PlaceholderImage = "rbxasset://textures/ui/GuiImagePlaceholder.png"
-    local PollInterval  = 1
+    local PollInterval  = 2      -- seconds between polls while playing
+    local IdleInterval  = 5      -- seconds while paused / hidden
 
-    if not isfolder(SpotifyFolder) then makefolder(SpotifyFolder) end
-    if not isfolder(CacheFolder)   then makefolder(CacheFolder)   end
+    local LyricsFolder = SpotifyFolder .. "/Lyrics"
+
+    -- creates every level of a path; never errors
+    local function EnsureFolder(path)
+        local built
+        for part in path:gmatch("[^/\\]+") do
+            built = built and (built .. "/" .. part) or part
+            pcall(function()
+                if not isfolder(built) then makefolder(built) end
+            end)
+        end
+    end
+    EnsureFolder(CacheFolder)
+    EnsureFolder(LyricsFolder)
 
     local ThemeInactiveText = Color3.fromRGB(180, 180, 180)
     local SKIP_ASSET_ID = "rbxassetid://9607545497"
@@ -4997,8 +5011,12 @@ function Library:CreateSpotifyPlayer()
     end
 
     local function ReadToken()
-        if not isfile(TokenPath) then writefile(TokenPath, "") return "" end
-        return (readfile(TokenPath):gsub("^%s*(.-)%s*$", "%1"))
+        local ok, text = pcall(function()
+            if not isfile(TokenPath) then writefile(TokenPath, "") return "" end
+            return readfile(TokenPath)
+        end)
+        if not ok or type(text) ~= "string" then return "" end
+        return (text:gsub("^%s*(.-)%s*$", "%1"))
     end
 
     local function DecodeTokenConfig(RawToken)
@@ -5035,11 +5053,8 @@ function Library:CreateSpotifyPlayer()
     end
 
     local function WriteToken(ConfigOrToken)
-        if type(ConfigOrToken) == "table" then
-            writefile(TokenPath, EncodeTokenConfig(ConfigOrToken))
-        else
-            writefile(TokenPath, ConfigOrToken or "")
-        end
+        local text = type(ConfigOrToken) == "table" and EncodeTokenConfig(ConfigOrToken) or (ConfigOrToken or "")
+        pcall(writefile, TokenPath, text)
     end
 
     local TokenConfig = DecodeTokenConfig(ReadToken())
@@ -5055,7 +5070,7 @@ function Library:CreateSpotifyPlayer()
     local IsExpanded = false
     local Seeking = false
     local SearchRequestId = 0
-    local SearchDelay = 0.25
+    local SearchDelay = 0.35
     local SearchFilter = "track"
     local SearchPageSize    = 10
     local SearchMaxResults  = 50
@@ -5076,6 +5091,12 @@ function Library:CreateSpotifyPlayer()
     local VolumeLockUntil = 0
     local LastVolumeSent = 0
 
+    local Net = { RateUntil = 0, Refreshing = false, Again = false, QueueAt = 0, QueueKey = nil,
+                  PlayLockUntil = 0, SeekLockUntil = 0, BrowseGen = 0 }
+    local Lyr = { Pool = {}, Painted = 0, ShownFor = nil, LoadingFor = nil }
+    local Images = { Memory = {}, Pending = {}, Queue = {}, FailedAt = {}, Active = 0,
+                     Bound = setmetatable({}, { __mode = "k" }) }
+
     local LyricsCache           = {}
     local CurrentLyrics         = {}
     local CurrentLyricsSynced   = false
@@ -5084,7 +5105,6 @@ function Library:CreateSpotifyPlayer()
     local CurrentHighlightIndex = 0
     local SidebarTab            = "queue"
     local LyricsRequestId       = 0
-    local LyricsRenderGen       = 0
 
     local ContextMenuFrame      = nil
     local ContextMenuTrack      = nil
@@ -5102,6 +5122,142 @@ function Library:CreateSpotifyPlayer()
     local UserProfile = nil
     local ProfileLoading = false
     local ProfileAttempted = false
+
+    ------------------------------------------------------------------
+    -- Image loader: async, de-duplicated, validated, retried, cached
+    ------------------------------------------------------------------
+    local SetImage, PickImage
+    do
+        local function Extension(data)
+            if type(data) ~= "string" or #data < 64 then return nil end
+            if data:sub(1, 3) == "\255\216\255" then return ".jpg" end
+            if data:sub(1, 4) == "\137PNG" then return ".png" end
+            return nil
+        end
+
+        local function KeyFor(url)
+            local hash = 5381
+            for i = 1, #url do hash = (hash * 33 + url:byte(i)) % 4294967296 end
+            local tail = (url:match("([^/?]+)[^/]*$") or "img"):gsub("[^%w]", "")
+            return tail:sub(-40) .. "_" .. string.format("%08x", hash)
+        end
+
+        local function ToAsset(path)
+            local ok, asset = pcall(GetCustomAsset, path)
+            if ok and type(asset) == "string" and asset ~= "" then return asset end
+            return nil
+        end
+
+        local function LoadFromDisk(key)
+            for _, ext in ipairs({ ".jpg", ".png" }) do
+                local path = CacheFolder .. "/" .. key .. ext
+                local ok, data = pcall(function() return isfile(path) and readfile(path) or nil end)
+                if ok and data then
+                    if Extension(data) == ext then
+                        local asset = ToAsset(path)
+                        if asset then return asset end
+                    elseif delfile then
+                        pcall(delfile, path) -- broken file, download it again
+                    end
+                end
+            end
+            return nil
+        end
+
+        local function Download(url)
+            if Request then
+                local ok, resp = pcall(Request, { Url = url, Method = "GET" })
+                if ok and resp and resp.StatusCode == 200 and Extension(resp.Body) then
+                    return resp.Body
+                end
+            end
+            local ok, body = pcall(function() return game:HttpGet(url) end)
+            if ok and Extension(body) then return body end
+            return nil
+        end
+
+        local function Fetch(url)
+            local key = KeyFor(url)
+            local asset = LoadFromDisk(key)
+            if asset then return asset end
+            for attempt = 1, 3 do
+                if Destroyed then return nil end
+                local data = Download(url)
+                if data then
+                    local path = CacheFolder .. "/" .. key .. Extension(data)
+                    EnsureFolder(CacheFolder) -- the cache may be deleted while running
+                    if pcall(writefile, path, data) then
+                        asset = ToAsset(path)
+                        if asset then return asset end
+                    end
+                end
+                if attempt < 3 then task.wait(0.5 * attempt) end
+            end
+            return nil
+        end
+
+        local function Pump()
+            while not Destroyed and Images.Active < 4 and #Images.Queue > 0 do
+                local url = table.remove(Images.Queue, 1)
+                Images.Active += 1
+                task.spawn(function()
+                    local ok, asset = pcall(Fetch, url)
+                    asset = ok and asset or nil
+                    Images.Active -= 1
+                    local waiting = Images.Pending[url]
+                    Images.Pending[url] = nil
+                    if asset then
+                        Images.Memory[url] = asset
+                        Images.FailedAt[url] = nil
+                    else
+                        Images.FailedAt[url] = os.clock()
+                    end
+                    if asset and waiting and not Destroyed then
+                        for label in pairs(waiting) do
+                            -- skip labels that were reused for another picture
+                            if Images.Bound[label] == url then
+                                pcall(function() label.Image = asset end)
+                            end
+                        end
+                    end
+                    Pump()
+                end)
+            end
+        end
+
+        -- shows the placeholder at once and swaps the picture in when ready
+        function SetImage(label, url, priority)
+            if Destroyed or not label then return end
+            Images.Bound[label] = url
+            if not GetCustomAsset or type(url) ~= "string" or url == "" then
+                label.Image = PlaceholderImage
+                return
+            end
+            if Images.Memory[url] then
+                label.Image = Images.Memory[url]
+                return
+            end
+            label.Image = PlaceholderImage
+            local waiting = Images.Pending[url]
+            if waiting then
+                waiting[label] = true
+                return
+            end
+            if Images.FailedAt[url] and os.clock() - Images.FailedAt[url] < 15 then return end
+            Images.Pending[url] = { [label] = true }
+            table.insert(Images.Queue, priority and 1 or (#Images.Queue + 1), url)
+            Pump()
+        end
+
+        -- Spotify lists images largest first and may return only one
+        function PickImage(images, preferred)
+            if type(images) ~= "table" then return nil end
+            for i = preferred, 1, -1 do
+                if images[i] and images[i].url then return images[i].url end
+            end
+            return nil
+        end
+    end
 
     local function CreateControlButton(Key, Parent, Image, FrameSize, IconSize, IconOffsetY)
         local btn = New("TextButton", {
@@ -5464,17 +5620,20 @@ function Library:CreateSpotifyPlayer()
                         contextUri = d.context.uri
                     end
                     if contextUri and contextUri ~= "" then
-                        MakeRequest("me/player/play", "PUT", true, {
+                        local played = MakeRequest("me/player/play", "PUT", true, {
                             context_uri = contextUri,
                             offset = { uri = t.Uri },
                             position_ms = 0,
                         })
+                        -- manually queued songs are not part of the context
+                        if not played then PlayUri(t.Uri) end
                     else
                         PlayUri(t.Uri)
                     end
                 end)
                 task.wait(0.7)
                 SkippingTo = false
+                Net.QueueKey = nil
                 Spotify:Refresh()
             end)
         end)
@@ -5902,7 +6061,7 @@ function Library:CreateSpotifyPlayer()
                 count = count + 1
                 local row = RecentRows[count]
                 row.Frame.Visible = true
-                row.Cover.Image   = t.Cover or PlaceholderImage
+                SetImage(row.Cover, t.Cover)
                 row.Title.Text    = t.Title or "Unknown track"
                 row.Artist.Text   = t.Artist or "Unknown artist"
                 row.Track         = t
@@ -5962,7 +6121,7 @@ function Library:CreateSpotifyPlayer()
                 count = count + 1
                 local row = QueueRows[count]
                 row.Frame.Visible = true
-                row.Cover.Image   = t.Cover or PlaceholderImage
+                SetImage(row.Cover, t.Cover)
                 row.Title.Text    = t.Title or "Unknown track"
                 row.Artist.Text   = t.Artist or "Unknown artist"
                 row.Track         = t
@@ -5980,314 +6139,400 @@ function Library:CreateSpotifyPlayer()
         end
     end
 
-    local function ParseLRC(lrcText)
-        if not lrcText or lrcText == "" then return {} end
-        local lines = {}
-        for raw in lrcText:gmatch("[^\r\n]+") do
-            local minutes, seconds, hundredths, text = raw:match("^%[(%d+):(%d+)%.(%d+)%]%s*(.*)$")
-            if not minutes then
-                minutes, seconds, text = raw:match("^%[(%d+):(%d+)%]%s*(.*)$")
-                hundredths = "0"
-            end
-            if minutes and seconds and text and text ~= "" then
-                local timeMs = (tonumber(minutes) * 60 + tonumber(seconds)) * 1000
-                    + tonumber(hundredths or 0) * 10
-                table.insert(lines, { Time = timeMs, Text = text })
-            end
-        end
-        table.sort(lines, function(a, b) return a.Time < b.Time end)
-        return lines
-    end
-
-    local function GetLyrics(trackName, artistName, albumName, durationMs)
-        if not Request or not trackName or not artistName then return nil end
-        if trackName == "Unknown track" or artistName == "Unknown artist" then return nil end
-
-        local primaryArtist = artistName:match("^([^,]+)") or artistName
-        primaryArtist = primaryArtist:gsub("^%s*(.-)%s*$", "%1")
-
-        local durationSec = durationMs and math.floor(durationMs / 1000) or nil
-
-        local function buildUrl(includeAlbum, includeDuration)
-            local url = "https://lrclib.net/api/get?"
-                .. "track_name=" .. HttpService:UrlEncode(trackName)
-                .. "&artist_name=" .. HttpService:UrlEncode(primaryArtist)
-            if includeAlbum and albumName and albumName ~= "" and albumName ~= "Unknown album" then
-                url = url .. "&album_name=" .. HttpService:UrlEncode(albumName)
-            end
-            if includeDuration and durationSec then
-                url = url .. "&duration=" .. tostring(durationSec)
-            end
-            return url
+    ------------------------------------------------------------------
+    -- Lyrics: free providers, no sign-up
+    -- 1) LRCLIB  2) NetEase  3) Kugou  4) lyrics.ovh (plain only)
+    ------------------------------------------------------------------
+    local GetLyrics, ReadLyricsFile, SaveLyricsFile, Instrumental
+    do
+        local function Trim(text)
+            return (tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""))
         end
 
-        local function tryGet(url)
+        local function ParseLRC(lrcText)
+            local lines = {}
+            if type(lrcText) ~= "string" then return lines end
+            for raw in lrcText:gmatch("[^\r\n]+") do
+                local stamps, rest = {}, raw
+                while true do
+                    local m, sec, after = rest:match("^%s*%[(%d+):(%d+[%.:]?%d*)%](.*)$")
+                    if not m then break end
+                    local seconds = tonumber((sec:gsub(":", ".")))
+                    if seconds then table.insert(stamps, math.floor((tonumber(m) * 60 + seconds) * 1000)) end
+                    rest = after
+                end
+                local text = Trim((rest:gsub("<%d+:%d+[%.%d]*>", "")))
+                -- skip empty lines and the credit lines some providers add
+                local credit = text:find("作词") or text:find("作曲") or text:find("编曲") or text:find("制作人")
+                if text ~= "" and not credit then
+                    for _, ms in ipairs(stamps) do
+                        table.insert(lines, { Time = ms, Text = text, Order = #lines })
+                    end
+                end
+            end
+            table.sort(lines, function(a, b)
+                if a.Time == b.Time then return a.Order < b.Order end
+                return a.Time < b.Time
+            end)
+            return lines
+        end
+
+        local function HttpJSON(url, headers)
             local ok, resp = pcall(Request, {
                 Url = url,
                 Method = "GET",
-                Headers = {
+                Headers = headers or {
                     ["User-Agent"] = "rawr baby (https://github.com/imcomingforyou6959-gif/UR4)",
                     ["Accept"] = "application/json",
                 },
             })
-            if not ok or not resp or resp.StatusCode ~= 200 or not resp.Body or resp.Body == "" then
-                return nil
-            end
+            if not ok or type(resp) ~= "table" then return nil, false end
+            local status = tonumber(resp.StatusCode) or 0
+            if status == 404 then return nil, true end
+            if status ~= 200 or not resp.Body or resp.Body == "" then return nil, false end
             local dok, decoded = pcall(HttpService.JSONDecode, HttpService, resp.Body)
-            if not dok or type(decoded) ~= "table" then return nil end
-            return decoded
+            if not dok or type(decoded) ~= "table" then return nil, false end
+            return decoded, true
         end
 
-        local decoded = tryGet(buildUrl(true, true))
-            or tryGet(buildUrl(true, false))
-            or tryGet(buildUrl(false, true))
-            or tryGet(buildUrl(false, false))
-
-        if not decoded then return nil end
-
-        if decoded.instrumental then
-            return { Instrumental = true, Plain = "", Synced = "", HasSynced = false }
+        local function Encode(text)
+            return (HttpService:UrlEncode(text))
         end
 
-        local synced = decoded.syncedLyrics or ""
-        local plain  = decoded.plainLyrics  or ""
-        if synced == "" and plain == "" then return nil end
+        local function Simplify(text)
+            text = tostring(text or ""):lower()
+            text = text:gsub("%b()", ""):gsub("%b[]", ""):gsub("%s%-%s.*$", "")
+            text = text:gsub("%s+feat%.?%s.*$", ""):gsub("[%p%s]", "")
+            return text
+        end
 
-        return {
-            Plain = plain,
-            Synced = synced,
-            HasSynced = synced ~= "",
-            Instrumental = false,
-        }
-    end
+        local function CleanTitle(title)
+            local clean = title:gsub("%s*%([Ff]eat[^%)]*%)", ""):gsub("%s*%([Ww]ith [^%)]*%)", "")
+            clean = clean:gsub("%s%-%s.*[Rr]emaster.*$", ""):gsub("%s%-%s.*[Vv]ersion.*$", "")
+            clean = clean:gsub("%s%-%s.*[Ee]dit.*$", "")
+            clean = Trim(clean)
+            return clean ~= "" and clean or title
+        end
 
-    local function ResizeLyricsCanvas()
-        local scroll = Items["LyricsScroll"]
-        local label  = Items["LyricsText"]
-        if not scroll or not scroll.Parent or not label or not label.Parent then return end
-        local availX = scroll.AbsoluteSize.X
-        if availX <= 0 then return end
-        local w = math.max(availX - 8, 1)
-        local h = math.max(label.TextBounds.Y + 8, 1)
-        label.Size = UDim2.new(0, w, 0, h)
-        scroll.CanvasSize = UDim2.new(0, 0, 0, h)
-    end
+        local function Overlaps(a, b)
+            return a ~= "" and b ~= "" and (a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil)
+        end
 
-    local function RenderLyrics(activeIndex)
-        if not CurrentLyrics or #CurrentLyrics == 0 then return end
-
-        local accent = Library.AccentColor
-        local accentHex = string.format("#%02X%02X%02X",
-            math.floor(accent.R * 255),
-            math.floor(accent.G * 255),
-            math.floor(accent.B * 255))
-
-        local buf = {}
-        for i, line in ipairs(CurrentLyrics) do
-            if i == activeIndex then
-                buf[#buf+1] = string.format(
-                    "<font color=\"%s\"><b>%s</b></font>",
-                    accentHex, line.Text
-                )
-            else
-                buf[#buf+1] = line.Text
+        -- guards against a provider returning a different song
+        local function IsMatch(q, title, durationMs)
+            local a, b = Simplify(q.Title), Simplify(title)
+            local hasNames = a ~= "" and b ~= ""
+            if hasNames and not Overlaps(a, b) then return false end
+            if q.Duration > 0 and durationMs and durationMs > 0 then
+                return math.abs(q.Duration - durationMs) <= 5000
             end
+            return hasNames
         end
-        Items["LyricsText"].Text = table.concat(buf, "\n")
-        ResizeLyricsCanvas()
-    end
 
-    local function ScrollToActiveLine(activeIndex, myGen)
-        task.spawn(function()
-            local attempts = 0
-            while attempts < 30 do
-                if Destroyed then return end
-                if myGen and myGen ~= LyricsRenderGen then return end
-                if not CurrentLyricsSynced or #CurrentLyrics == 0 then return end
-                if SidebarTab ~= "lyrics" then return end
+        local function MakeResult(synced, plain)
+            synced = type(synced) == "string" and synced or ""
+            plain  = type(plain)  == "string" and plain  or ""
+            local parsed = synced ~= "" and ParseLRC(synced) or {}
+            if #parsed == 0 and plain == "" then
+                plain = Trim((synced:gsub("%[[^%]]*%]", "")))
+            end
+            if #parsed == 0 and plain == "" then return nil end
+            return { Synced = synced, Plain = plain, Parsed = parsed, HasSynced = #parsed > 0, Instrumental = false }
+        end
 
-                local scroll = Items["LyricsScroll"]
-                local label  = Items["LyricsText"]
-                if not scroll or not scroll.Parent or not label or not label.Parent then return end
+        function Instrumental()
+            return { Instrumental = true, Synced = "", Plain = "", Parsed = {}, HasSynced = false }
+        end
 
-                if scroll.AbsoluteSize.Y > 0 and label.TextBounds.Y > 0 then
-                    break
+        -- each provider returns: result or nil, whether the server answered
+        local function FromLrclib(q)
+            local base = "track_name=" .. Encode(q.Title) .. "&artist_name=" .. Encode(q.Artist)
+            local exact = base
+            if q.Album ~= "" then exact = exact .. "&album_name=" .. Encode(q.Album) end
+            if q.Duration > 0 then exact = exact .. "&duration=" .. math.floor(q.Duration / 1000) end
+
+            local data, reached = HttpJSON("https://lrclib.net/api/get?" .. exact)
+            if data then
+                if data.instrumental == true then return Instrumental(), true end
+                local result = MakeResult(data.syncedLyrics, data.plainLyrics)
+                if result and result.HasSynced then return result, true end
+            end
+
+            local list, searched = HttpJSON("https://lrclib.net/api/search?" .. base)
+            local plainOnly
+            for _, item in ipairs(list or {}) do
+                if IsMatch(q, item.trackName, (tonumber(item.duration) or 0) * 1000) then
+                    local result = MakeResult(item.syncedLyrics, item.plainLyrics)
+                    if result and result.HasSynced then return result, true end
+                    plainOnly = plainOnly or result
                 end
-                attempts = attempts + 1
-                task.wait()
             end
+            return plainOnly, reached or searched
+        end
 
-            if Destroyed then return end
-            if myGen and myGen ~= LyricsRenderGen then return end
-            if not CurrentLyricsSynced or #CurrentLyrics == 0 then return end
-            if SidebarTab ~= "lyrics" then return end
+        local function FromNetease(q)
+            local headers = { ["Referer"] = "https://music.163.com/", ["User-Agent"] = "Mozilla/5.0" }
+            local data, reached = HttpJSON("https://music.163.com/api/search/get?type=1&limit=8&s="
+                .. Encode(q.Title .. " " .. q.Artist), headers)
+            local songs = data and type(data.result) == "table" and data.result.songs
+            for _, song in ipairs(songs or {}) do
+                local artistOk = false
+                for _, a in ipairs(song.artists or {}) do
+                    if Overlaps(Simplify(a.name), Simplify(q.Artist)) then artistOk = true end
+                end
+                if artistOk and IsMatch(q, song.name, tonumber(song.duration)) then
+                    local lyric = HttpJSON("https://music.163.com/api/song/lyric?lv=1&kv=1&tv=-1&id="
+                        .. string.format("%.0f", song.id), headers)
+                    local text = lyric and type(lyric.lrc) == "table" and lyric.lrc.lyric
+                    if type(text) == "string" and not text:find("纯音乐") then
+                        return MakeResult(text, ""), true
+                    end
+                    return nil, true
+                end
+            end
+            return nil, reached
+        end
 
-            local scroll    = Items["LyricsScroll"]
-            local label     = Items["LyricsText"]
-            if not scroll or not scroll.Parent or not label or not label.Parent then return end
+        local function Base64Decode(data)
+            local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            local out, buffer, bits = {}, 0, 0
+            for char in data:gmatch("[%w%+/]") do
+                buffer = buffer * 64 + (alphabet:find(char, 1, true) - 1)
+                bits += 6
+                if bits >= 8 then
+                    bits -= 8
+                    local byte = math.floor(buffer / 2 ^ bits)
+                    buffer -= byte * 2 ^ bits
+                    table.insert(out, string.char(byte))
+                end
+            end
+            return table.concat(out)
+        end
 
-            local viewportH = scroll.AbsoluteSize.Y
-            if viewportH <= 0 then return end
+        local function FromKugou(q)
+            local data, reached = HttpJSON("https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&hash=&keyword="
+                .. Encode(q.Artist .. " - " .. q.Title) .. "&duration=" .. math.floor(q.Duration))
+            for _, c in ipairs(data and data.candidates or {}) do
+                if IsMatch(q, c.song, tonumber(c.duration)) and Overlaps(Simplify(c.singer), Simplify(q.Artist)) then
+                    local file = HttpJSON("https://lyrics.kugou.com/download?ver=1&client=pc&fmt=lrc&charset=utf8&id="
+                        .. tostring(c.id) .. "&accesskey=" .. tostring(c.accesskey))
+                    if file and type(file.content) == "string" then
+                        local text = Base64Decode(file.content):gsub("^\239\187\191", "")
+                        return MakeResult(text, ""), true
+                    end
+                    return nil, true
+                end
+            end
+            return nil, reached
+        end
 
-            local totalH     = label.TextBounds.Y
-            local totalLines = #CurrentLyrics
-            if totalH <= 0 or totalLines <= 0 then return end
+        local function FromLyricsOvh(q)
+            local artist = Encode(q.Artist):gsub("%+", "%%20")
+            local title = Encode(q.Title):gsub("%+", "%%20")
+            local data, reached = HttpJSON("https://api.lyrics.ovh/v1/" .. artist .. "/" .. title)
+            if data and type(data.lyrics) == "string" then
+                return MakeResult("", Trim((data.lyrics:gsub("\r", "")))), true
+            end
+            return nil, reached
+        end
 
-            local lineHeight = totalH / totalLines
-            local lineCenter = (activeIndex - 0.5) * lineHeight
+        local Providers = { FromLrclib, FromNetease, FromKugou, FromLyricsOvh }
 
-            local targetY   = lineCenter - viewportH * 0.35
-            local maxScroll = math.max(totalH - viewportH, 0)
-            targetY = math.clamp(targetY, 0, maxScroll)
+        -- returns result, anyProviderAnswered. Synced lyrics beat plain ones.
+        function GetLyrics(track, stillWanted)
+            if not Request then return nil, false end
+            if track.Title == "Unknown track" or track.Artist == "Unknown artist" then return nil, true end
+            local q = {
+                Title = CleanTitle(track.Title),
+                Artist = Trim(track.PrimaryArtist or track.Artist:match("^([^,]+)") or track.Artist),
+                Album = track.Album ~= "Unknown album" and track.Album or "",
+                Duration = math.floor(track.Duration or 0),
+            }
+            local plainOnly, answered = nil, false
+            for _, provider in ipairs(Providers) do
+                if not stillWanted() then return nil, false end
+                local ok, result, reached = pcall(provider, q)
+                if ok then
+                    answered = answered or reached == true
+                    if result then
+                        if result.HasSynced or result.Instrumental then return result, true end
+                        plainOnly = plainOnly or result
+                    end
+                end
+            end
+            return plainOnly, answered
+        end
 
-            if math.abs(targetY - scroll.CanvasPosition.Y) < 2 then return end
+        local function PathFor(trackId)
+            return LyricsFolder .. "/" .. (tostring(trackId):gsub("[^%w_%-]", "_")) .. ".json"
+        end
 
-            Tween(scroll, {
-                CanvasPosition = Vector2.new(0, targetY),
-            }, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out))
-        end)
+        function ReadLyricsFile(trackId)
+            local ok, saved = pcall(function()
+                local path = PathFor(trackId)
+                if not isfile(path) then return nil end
+                return HttpService:JSONDecode(readfile(path))
+            end)
+            if not ok or type(saved) ~= "table" then return nil end
+            if saved.Instrumental then return Instrumental() end
+            return MakeResult(saved.Synced, saved.Plain)
+        end
+
+        function SaveLyricsFile(trackId, result)
+            pcall(function()
+                writefile(PathFor(trackId), HttpService:JSONEncode({
+                    Synced = result.Synced, Plain = result.Plain, Instrumental = result.Instrumental,
+                }))
+            end)
+        end
     end
 
-    local function UpdateLyricsHighlight(currentMs)
+    -- one label per synced line, so only two labels change per highlight
+    local function ShowLyricsMessage(text)
+        CurrentLyrics = {}
+        CurrentLyricsSynced = false
+        CurrentHighlightIndex = 0
+        for _, line in ipairs(Lyr.Pool) do line.Visible = false end
+        Lyr.Painted = 0
+        local scroll, label = Items["LyricsScroll"], Items["LyricsText"]
+        if not scroll or not label then return end
+        scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        scroll.CanvasSize = UDim2.new()
+        label.Size = UDim2.new(1, -8, 0, 0)
+        label.AutomaticSize = Enum.AutomaticSize.Y
+        label.RichText = false
+        label.Text = text
+        label.Visible = true
+        scroll.CanvasPosition = Vector2.new()
+    end
+
+    local function ShowSyncedLyrics(lines)
+        ShowLyricsMessage("")
+        Items["LyricsText"].Visible = false
+        CurrentLyrics = lines
+        CurrentLyricsSynced = true
+        for i, line in ipairs(lines) do
+            local label = Lyr.Pool[i]
+            if not label then
+                label = New("TextLabel", {
+                    Name="\0", Font=Library.Font, TextSize=14, Parent=Items["LyricsScroll"],
+                    BackgroundTransparency=1, BorderSizePixel=0, TextWrapped=true,
+                    TextXAlignment=Enum.TextXAlignment.Left,
+                    Size=UDim2.new(1,-8,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+                    ZIndex=2,
+                })
+                Lyr.Pool[i] = label
+            end
+            label.LayoutOrder = i
+            label.Text = line.Text
+            label.TextColor3 = Library.FontColor
+            label.Visible = true
+        end
+    end
+
+    local function ScrollToActiveLine(index)
+        local scroll, label = Items["LyricsScroll"], Lyr.Pool[index]
+        if not scroll or not label or SidebarTab ~= "lyrics" then return end
+        local viewport = scroll.AbsoluteSize.Y
+        if viewport <= 0 then return end
+        local offset = label.AbsolutePosition.Y - scroll.AbsolutePosition.Y + scroll.CanvasPosition.Y
+        local maxScroll = math.max(scroll.AbsoluteCanvasSize.Y - viewport, 0)
+        local target = math.clamp(offset + label.AbsoluteSize.Y / 2 - viewport * 0.35, 0, maxScroll)
+        if math.abs(target - scroll.CanvasPosition.Y) < 2 then return end
+        Tween(scroll, { CanvasPosition = Vector2.new(0, target) },
+            TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out))
+    end
+
+    local function UpdateLyricsHighlight(currentMs, force)
         if not CurrentLyricsSynced or #CurrentLyrics == 0 then return end
-
-        local activeIndex = 1
-        for i, line in ipairs(CurrentLyrics) do
-            if line.Time <= currentMs then
-                activeIndex = i
+        local low, high, index = 1, #CurrentLyrics, 1
+        while low <= high do
+            local mid = (low + high) // 2
+            if CurrentLyrics[mid].Time <= currentMs then
+                index, low = mid, mid + 1
             else
-                break
+                high = mid - 1
             end
         end
-
-        if activeIndex ~= CurrentHighlightIndex then
-            CurrentHighlightIndex = activeIndex
-            LyricsRenderGen = LyricsRenderGen + 1
-            local myGen = LyricsRenderGen
-            RenderLyrics(activeIndex)
-            ScrollToActiveLine(activeIndex, myGen)
-        end
+        if index == CurrentHighlightIndex and not force then return end
+        local previous = Lyr.Pool[Lyr.Painted]
+        if previous then previous.TextColor3 = Library.FontColor end
+        local active = Lyr.Pool[index]
+        if active then active.TextColor3 = Library.AccentColor end
+        Lyr.Painted = index
+        CurrentHighlightIndex = index
+        ScrollToActiveLine(index)
     end
 
-    local function SetLyricsEmpty(text)
-        CurrentLyrics = {}
-        CurrentLyricsSynced = false
-        CurrentHighlightIndex = 0
-        Items["LyricsText"].Text = text
-        Items["LyricsText"].TextColor3 = ThemeInactiveText
-        local availX = Items["LyricsScroll"].AbsoluteSize.X
-        if availX > 0 then
-            local w = math.max(availX - 8, 1)
-            local h = math.max(Items["LyricsText"].TextBounds.Y + 8, 1)
-            Items["LyricsText"].Size = UDim2.new(0, w, 0, h)
-            Items["LyricsScroll"].CanvasSize = UDim2.new(0, 0, 0, h)
+    local function ShowLyrics(result, track)
+        if result.Instrumental then
+            ShowLyricsMessage("Instrumental track — no lyrics.")
+        elseif result.HasSynced then
+            ShowSyncedLyrics(result.Parsed)
+            task.defer(function()
+                if Destroyed or CurrentLyricsTrackId ~= track.TrackId then return end
+                UpdateLyricsHighlight(CurrentTrack and CurrentTrack.Progress or 0, true)
+            end)
         else
-            Items["LyricsScroll"].CanvasSize = UDim2.new(0, 0, 0, 24)
+            ShowLyricsMessage(result.Plain)
         end
-        Items["LyricsScroll"].CanvasPosition = Vector2.new()
-    end
-
-    local function SetLyricsPlain(plain)
-        CurrentLyrics = {}
-        CurrentLyricsSynced = false
-        CurrentHighlightIndex = 0
-        Items["LyricsText"].Text = plain
-        Items["LyricsText"].TextColor3 = ThemeInactiveText
-        ResizeLyricsCanvas()
-        Items["LyricsScroll"].CanvasPosition = Vector2.new()
     end
 
     local function LoadLyricsForTrack(track)
-        if not track or not track.TrackId then return end
+        if not track or not track.TrackId or track.TrackId == "" then return end
+        local id = track.TrackId
+        if Lyr.LoadingFor == id then return end
 
-        local cached = LyricsCache[track.TrackId]
+        local cached = LyricsCache[id]
+        if cached and cached.Missing and os.clock() >= cached.RetryAt then
+            LyricsCache[id], cached = nil, nil
+            Lyr.ShownFor = nil
+        end
+        if Lyr.ShownFor == id then return end
+
+        LyricsRequestId = LyricsRequestId + 1
+        local myId = LyricsRequestId
+
+        cached = cached or ReadLyricsFile(id)
         if cached then
-            LyricsRequestId = LyricsRequestId + 1
-            CurrentLyricsLoading = false
-            if cached.Instrumental then
-                SetLyricsEmpty("Instrumental track — no lyrics.")
-                return
-            end
-            if cached.HasSynced then
-                CurrentLyrics = cached.Parsed or {}
-                CurrentLyricsSynced = true
-                CurrentHighlightIndex = 0
-                Items["LyricsText"].TextColor3 = Library.FontColor
-                RenderLyrics(1)
-                local gen = LyricsRenderGen + 1
-                LyricsRenderGen = gen
-                if track.Progress then
-                    local ms = track.Progress
-                    local idx = 1
-                    for i, line in ipairs(CurrentLyrics) do
-                        if line.Time <= ms then idx = i else break end
-                    end
-                    CurrentHighlightIndex = idx
-                    RenderLyrics(idx)
-                    ScrollToActiveLine(idx, gen)
-                end
+            LyricsCache[id] = cached
+            Lyr.ShownFor, Lyr.LoadingFor, CurrentLyricsLoading = id, nil, false
+            if cached.Missing then
+                ShowLyricsMessage("No lyrics found for this track.")
             else
-                SetLyricsPlain(cached.Plain ~= "" and cached.Plain or "No lyrics available.")
+                ShowLyrics(cached, track)
             end
             return
         end
 
-        LyricsRequestId = LyricsRequestId + 1
-        local myId = LyricsRequestId
-        CurrentLyricsLoading = true
-        SetLyricsEmpty("Loading lyrics…")
+        Lyr.ShownFor, Lyr.LoadingFor, CurrentLyricsLoading = nil, id, true
+        ShowLyricsMessage("Loading lyrics…")
 
         task.spawn(function()
-            local result = GetLyrics(track.Title, track.Artist, track.Album, track.Duration)
-            if myId ~= LyricsRequestId then return end
-            CurrentLyricsLoading = false
-
-            if Destroyed then return end
-            if not CurrentTrack or CurrentTrack.TrackId ~= track.TrackId then return end
-
-            if not result then
-                LyricsCache[track.TrackId] = { Plain = "", Synced = "", Parsed = {}, HasSynced = false, Instrumental = false }
-                SetLyricsEmpty("No lyrics found for this track.")
-                return
-            end
-
-            if result.Instrumental then
-                LyricsCache[track.TrackId] = { Instrumental = true, Parsed = {}, HasSynced = false, Plain = "", Synced = "" }
-                SetLyricsEmpty("Instrumental track — no lyrics.")
-                return
-            end
-
-            local parsed = result.HasSynced and ParseLRC(result.Synced) or {}
-            LyricsCache[track.TrackId] = {
-                Plain = result.Plain,
-                Synced = result.Synced,
-                Parsed = parsed,
-                HasSynced = result.HasSynced,
-                Instrumental = false,
-            }
-
-            if result.HasSynced then
-                CurrentLyrics = parsed
-                CurrentLyricsSynced = true
-                CurrentHighlightIndex = 0
-                Items["LyricsText"].TextColor3 = Library.FontColor
-                RenderLyrics(1)
-                local gen = LyricsRenderGen + 1
-                LyricsRenderGen = gen
-                if CurrentTrack and CurrentTrack.Progress then
-                    local ms = CurrentTrack.Progress
-                    local idx = 1
-                    for i, line in ipairs(CurrentLyrics) do
-                        if line.Time <= ms then idx = i else break end
-                    end
-                    CurrentHighlightIndex = idx
-                    RenderLyrics(idx)
-                    ScrollToActiveLine(idx, gen)
-                end
+            local function wanted() return not Destroyed and myId == LyricsRequestId end
+            local ok, result, answered = pcall(GetLyrics, track, wanted)
+            if not wanted() then return end
+            Lyr.LoadingFor, CurrentLyricsLoading = nil, false
+            if ok and result then
+                LyricsCache[id] = result
+                SaveLyricsFile(id, result)
+                Lyr.ShownFor = id
+                ShowLyrics(result, track)
+            elseif ok and answered then
+                LyricsCache[id] = { Missing = true, RetryAt = os.clock() + 300 }
+                Lyr.ShownFor = id
+                ShowLyricsMessage("No lyrics found for this track.")
             else
-                SetLyricsPlain(result.Plain ~= "" and result.Plain or "No lyrics available.")
+                ShowLyricsMessage("Couldn't reach the lyrics servers. Click Lyrics to retry.")
             end
         end)
+    end
+
+    -- run on every track change so an old request never blocks a new one
+    local function ResetLyrics()
+        LyricsRequestId = LyricsRequestId + 1
+        Lyr.ShownFor, Lyr.LoadingFor, CurrentLyricsLoading = nil, nil, false
+        ShowLyricsMessage("Open the Lyrics tab to load lyrics.")
     end
 
     local function SetSidebarTab(name)
@@ -6306,25 +6551,18 @@ function Library:CreateSpotifyPlayer()
             LoadRecent()
         end
 
-        if isLyrics then
-            if CurrentTrack and not CurrentLyricsLoading then
-                if CurrentLyricsTrackId ~= CurrentTrack.TrackId or #CurrentLyrics == 0 then
-                    LoadLyricsForTrack(CurrentTrack)
-                elseif CurrentLyricsSynced then
-                    local gen = LyricsRenderGen + 1
-                    LyricsRenderGen = gen
-                    if CurrentTrack.Progress then
-                        local ms = CurrentTrack.Progress
-                        local idx = 1
-                        for i, line in ipairs(CurrentLyrics) do
-                            if line.Time <= ms then idx = i else break end
-                        end
-                        CurrentHighlightIndex = idx
-                        RenderLyrics(idx)
-                        ScrollToActiveLine(idx, gen)
-                    end
+        if isQueue then
+            Net.QueueAt = 0
+            if RefreshSoon then RefreshSoon() end
+        end
+
+        if isLyrics and CurrentTrack then
+            LoadLyricsForTrack(CurrentTrack)
+            task.defer(function()
+                if not Destroyed and CurrentTrack then
+                    UpdateLyricsHighlight(CurrentTrack.Progress, true)
                 end
-            end
+            end)
         end
     end
 
@@ -6332,16 +6570,16 @@ function Library:CreateSpotifyPlayer()
         if not data then
             CurrentTrack = nil
             LastKnownPlaying = false
-            CurrentLyrics = {}
-            CurrentLyricsSynced = false
             CurrentLyricsTrackId = nil
-            CurrentHighlightIndex = 0
+            Net.QueueKey = nil
+            ResetLyrics()
             Items["Title"].Text   = "Spotify"
             Items["Artist"].Text  = "No track detected"
             Items["Album"].Text   = emptyText or "Nothing is currently playing"
-            Items["Cover"].Image  = PlaceholderImage
+            SetImage(Items["Cover"], nil)
             Items["Cover"].Rotation = 0
-            SetLyricsEmpty("Nothing is currently playing.")
+            CoverSpin, CoverSpeed = 0, 0
+            ShowLyricsMessage("Nothing is currently playing.")
             SetControlState(nil)
             SetQueueDisplay(nil, nil, "Nothing is currently playing.")
             SetProgress(0, 0, true)
@@ -6358,11 +6596,11 @@ function Library:CreateSpotifyPlayer()
             SetVolumeUI(data.Volume)
         end
 
-        local newCover = data.Cover or PlaceholderImage
-        if Items["Cover"].Image ~= newCover then
-            Items["Cover"].Image = newCover
+        if Images.Bound[Items["Cover"]] ~= data.Cover then
+            CoverSpin = 0
             Items["Cover"].Rotation = 0
         end
+        SetImage(Items["Cover"], data.Cover, true)
 
         SetControlState(data)
         if not Seeking then
@@ -6371,9 +6609,7 @@ function Library:CreateSpotifyPlayer()
 
         if trackChanged then
             CurrentLyricsTrackId = data.TrackId
-            CurrentLyrics = {}
-            CurrentLyricsSynced = false
-            CurrentHighlightIndex = 0
+            ResetLyrics()
             if SidebarTab == "lyrics" then
                 LoadLyricsForTrack(data)
             end
@@ -6423,91 +6659,98 @@ function Library:CreateSpotifyPlayer()
         return RefreshAccessToken()
     end
 
+    -- returns data (or true for empty replies), statusCode
     function MakeRequest(url, method, retryOnAuth, body)
-        if Destroyed then return nil end
-        if not Request or not EnsureAccessToken() or Token == "" then return nil end
+        if Destroyed or not Request then return nil, 0 end
+        if os.clock() < Net.RateUntil then return nil, 429 end
+        if not EnsureAccessToken() or Token == "" then return nil, 0 end
+        method = method or "GET"
         local reqBody = body
         if type(body) == "table" then
-            local eok, enc = pcall(HttpService.JSONEncode, HttpService, body)
-            if not eok then return nil end
-            reqBody = enc
+            -- an empty Lua table encodes as "[]", which is not a JSON object
+            if next(body) == nil then
+                reqBody = "{}"
+            else
+                local eok, enc = pcall(HttpService.JSONEncode, HttpService, body)
+                if not eok then return nil, 0 end
+                reqBody = enc
+            end
         end
         local ok, resp = pcall(Request, {
             Url = "https://api.spotify.com/v1/" .. url,
-            Method = method or "GET",
+            Method = method,
             Headers = {
                 ["Authorization"] = "Bearer " .. Token,
                 ["Content-Type"]  = "application/json",
             },
             Body = reqBody,
         })
-        if not ok or not resp then return nil end
-        if resp.StatusCode == 401 and retryOnAuth ~= false and TokenConfig.RefreshToken ~= "" and RefreshAccessToken() then
+        if not ok or type(resp) ~= "table" then return nil, 0 end
+        local status = tonumber(resp.StatusCode) or 0
+        if status == 401 and retryOnAuth ~= false and TokenConfig.RefreshToken ~= "" and RefreshAccessToken() then
             return MakeRequest(url, method, false, body)
         end
-        if resp.StatusCode < 200 or resp.StatusCode >= 300 then return nil end
-        if not resp.Body or resp.Body == "" then return true end
+        if status == 429 then
+            local headers = resp.Headers or {}
+            local seconds = tonumber(headers["Retry-After"] or headers["retry-after"]) or 5
+            Net.RateUntil = os.clock() + math.clamp(seconds, 1, 120)
+        end
+        if status < 200 or status >= 300 then return nil, status end
+        if not resp.Body or resp.Body == "" then return true, status end
         local dok, decoded = pcall(HttpService.JSONDecode, HttpService, resp.Body)
-        return dok and decoded or nil
+        if dok then return decoded, status end
+        if method ~= "GET" then return true, status end
+        return nil, status
     end
 
-    local function CacheImage(id, url)
-        if Destroyed then return PlaceholderImage end
-        if not GetCustomAsset or not id or not url or url == "" then return PlaceholderImage end
-        local safe = tostring(id):gsub("[^%w_%-]", "_")
-        local path = CacheFolder .. "/" .. safe .. ".png"
-        if not isfile(path) then
-            pcall(function() writefile(path, game:HttpGet(url)) end)
-        end
-        if isfile(path) then
-            local aok, asset = pcall(GetCustomAsset, path)
-            if aok then return asset end
-        end
-        return PlaceholderImage
-    end
-
-    local function GetCurrentTrack()
-        local d = MakeRequest("me/player")
-        if type(d) ~= "table" or not d.item then return nil end
+    local function ToTrack(t, album, imageIndex)
+        album = album or t.album or {}
         local artists = {}
-        for _, a in d.item.artists or {} do table.insert(artists, a.name) end
-        local coverUrl = d.item.album and d.item.album.images and d.item.album.images[2] and d.item.album.images[2].url
+        for _, a in ipairs(t.artists or {}) do table.insert(artists, a.name) end
+        -- podcast episodes carry their art on the item or the show
+        local images = album.images or t.images or (t.show and t.show.images)
         return {
-            Title = d.item.name or "Unknown track",
-            Artist = #artists > 0 and table.concat(artists, ", ") or "Unknown artist",
-            Album = d.item.album and d.item.album.name or "Unknown album",
-            TrackId = d.item.id or "",
-            Progress = d.progress_ms or 0,
-            Duration = d.item.duration_ms or 0,
-            Cover = CacheImage(d.item.album and d.item.album.id or d.item.id, coverUrl),
-            Device = d.device and d.device.name or "none",
-            Volume = d.device and d.device.volume_percent,
-            IsPlaying = d.is_playing == true,
-            Shuffle = d.shuffle_state == true,
-            RepeatState = tostring(d.repeat_state or "off"),
-            Uri = d.item.uri or "",
-            UpdatedAt = tick(),
+            Title = t.name or "Unknown track",
+            Artist = #artists > 0 and table.concat(artists, ", ")
+                or (t.show and t.show.name) or "Unknown artist",
+            PrimaryArtist = artists[1],
+            Album = album.name or (t.show and t.show.name) or "Unknown album",
+            AlbumId = album.id or "",
+            Uri = t.uri or "",
+            Cover = PickImage(images, imageIndex or 3),
         }
     end
 
+    -- returns track, state ("ok" | "none" | "error"), statusCode
+    local function GetCurrentTrack()
+        local d, status = MakeRequest("me/player?additional_types=track,episode")
+        if d == true then return nil, "none", status end
+        if type(d) ~= "table" then return nil, "error", status end
+        if type(d.item) ~= "table" then
+            -- adverts and track changes can briefly report no item
+            return nil, d.is_playing == true and "error" or "none", status
+        end
+        local track = ToTrack(d.item, nil, 2)
+        track.TrackId = d.item.id or d.item.uri or ""
+        track.Progress = tonumber(d.progress_ms) or 0
+        track.Duration = tonumber(d.item.duration_ms) or 0
+        track.Device = d.device and d.device.name or "none"
+        track.Volume = d.device and tonumber(d.device.volume_percent)
+        track.IsPlaying = d.is_playing == true
+        track.Shuffle = d.shuffle_state == true
+        track.RepeatState = tostring(d.repeat_state or "off")
+        track.UpdatedAt = tick()
+        return track, "ok", status
+    end
+
+    -- returns nil on failure so the old queue stays on screen
     local function GetQueue()
         local d = MakeRequest("me/player/queue")
+        if type(d) ~= "table" or type(d.queue) ~= "table" then return nil end
         local out = {}
-        if type(d) ~= "table" or type(d.queue) ~= "table" then return out end
         for i, t in ipairs(d.queue) do
             if i > #QueueRows then break end
-            local artists = {}
-            for _, a in t.artists or {} do table.insert(artists, a.name) end
-            local coverUrl = t.album and t.album.images and t.album.images[3] and t.album.images[3].url
-                or t.album and t.album.images and t.album.images[2] and t.album.images[2].url
-            table.insert(out, {
-                Title = t.name or "Unknown track",
-                Artist = #artists > 0 and table.concat(artists, ", ") or "Unknown artist",
-                Album = t.album and t.album.name or "Unknown album",
-                AlbumId = t.album and t.album.id or "",
-                Uri = t.uri or "",
-                Cover = CacheImage(t.album and t.album.id or t.id, coverUrl),
-            })
+            table.insert(out, ToTrack(t))
         end
         return out
     end
@@ -6517,11 +6760,11 @@ function Library:CreateSpotifyPlayer()
         if RecentLoading or Destroyed then return end
         RecentLoading = true
         task.spawn(function()
-            local d = MakeRequest("me/player/recently-played?limit=20")
+            local ok, d = pcall(MakeRequest, "me/player/recently-played?limit=20")
             RecentLoading = false
             if Destroyed then return end
 
-            if type(d) ~= "table" or type(d.items) ~= "table" then
+            if not ok or type(d) ~= "table" or type(d.items) ~= "table" then
                 SetRecentDisplay(nil, "Couldn't load recent tracks. Your token may need the user-read-recently-played scope.")
                 return
             end
@@ -6531,18 +6774,7 @@ function Library:CreateSpotifyPlayer()
                 local t = entry.track
                 if t and t.id and not seen[t.id] then
                     seen[t.id] = true
-                    local artists = {}
-                    for _, a in t.artists or {} do table.insert(artists, a.name) end
-                    local coverUrl = t.album and t.album.images and t.album.images[3] and t.album.images[3].url
-                        or t.album and t.album.images and t.album.images[2] and t.album.images[2].url
-                    table.insert(out, {
-                        Title = t.name or "Unknown track",
-                        Artist = #artists > 0 and table.concat(artists, ", ") or "Unknown artist",
-                        Album = t.album and t.album.name or "Unknown album",
-                        AlbumId = t.album and t.album.id or "",
-                        Uri = t.uri or "",
-                        Cover = CacheImage(t.album and t.album.id or t.id, coverUrl),
-                    })
+                    table.insert(out, ToTrack(t))
                     if #out >= #RecentRows then break end
                 end
             end
@@ -6556,23 +6788,18 @@ function Library:CreateSpotifyPlayer()
         ProfileLoading = true
         ProfileAttempted = true
 
-        local d = MakeRequest("me")
+        local ok, d = pcall(MakeRequest, "me")
         ProfileLoading = false
 
-        if d and type(d) == "table" then
+        if ok and type(d) == "table" then
             local displayName = d.display_name
             if not displayName or displayName == "" then
                 displayName = d.id and d.id ~= "" and d.id or "Spotify User"
             end
 
-            local avatarAsset = PlaceholderImage
-            if d.images and d.images[1] and d.images[1].url and d.images[1].url ~= "" then
-                avatarAsset = CacheImage("profile_" .. tostring(d.id or "me"), d.images[1].url)
-            end
-
             UserProfile = {
                 DisplayName = displayName,
-                Avatar = avatarAsset,
+                Avatar = PickImage(d.images, 1),
                 Id = d.id or "",
                 Product = d.product or "free",
                 Country = d.country or "",
@@ -6585,7 +6812,7 @@ function Library:CreateSpotifyPlayer()
         if not UserProfile then return end
         if not Items["ProfileName"] or not Items["ProfileName"].Parent then return end
 
-        Items["ProfileAvatar"].Image = UserProfile.Avatar
+        SetImage(Items["ProfileAvatar"], UserProfile.Avatar)
         Items["ProfileName"].Text    = UserProfile.DisplayName
 
         local isPremium = (UserProfile.Product == "premium")
@@ -6614,65 +6841,46 @@ function Library:CreateSpotifyPlayer()
         end)
     end
 
+    local function Search(kind, q, offset)
+        local d = MakeRequest("search?type=" .. kind .. "&limit=" .. SearchPageSize
+            .. "&offset=" .. (offset or 0) .. "&q=" .. HttpService:UrlEncode(q))
+        local group = type(d) == "table" and d[kind .. "s"]
+        return type(group) == "table" and group.items or {}
+    end
+
     local function SearchTracks(q, offset)
-        local d = MakeRequest("search?type=track&limit=" .. SearchPageSize .. "&offset=" .. (offset or 0) .. "&q=" .. HttpService:UrlEncode(q))
         local out = {}
-        if not d or not d.tracks or not d.tracks.items then return out end
-        for _, t in d.tracks.items do
-            local artists = {}
-            local coverUrl = t.album and t.album.images and t.album.images[3] and t.album.images[3].url
-                or t.album and t.album.images and t.album.images[2] and t.album.images[2].url
-            for _, a in t.artists or {} do table.insert(artists, a.name) end
-            table.insert(out, {
-                Title = t.name or "Unknown track",
-                Artist = #artists > 0 and table.concat(artists, ", ") or "Unknown artist",
-                Album = t.album and t.album.name or "Unknown album",
-                AlbumId = t.album and t.album.id or "",
-                Uri = t.uri or "",
-                Cover = CacheImage(t.album and t.album.id or t.id, coverUrl),
-            })
+        for _, t in ipairs(Search("track", q, offset)) do
+            if type(t) == "table" then table.insert(out, ToTrack(t)) end
         end
         return out
     end
 
     local function SearchAlbums(q, offset)
-        local d = MakeRequest("search?type=album&limit=" .. SearchPageSize .. "&offset=" .. (offset or 0) .. "&q=" .. HttpService:UrlEncode(q))
         local out = {}
-        if not d or not d.albums or not d.albums.items then return out end
-        for _, a in d.albums.items do
-            local artists = {}
-            for _, ar in a.artists or {} do table.insert(artists, ar.name) end
-            local coverUrl = a.images and a.images[3] and a.images[3].url
-                or a.images and a.images[2] and a.images[2].url
-                or a.images and a.images[1] and a.images[1].url
-            table.insert(out, {
-                Title = a.name or "Unknown album",
-                Album = #artists > 0 and table.concat(artists, ", ") or "Unknown artist",
-                Artist = #artists > 0 and table.concat(artists, ", ") or "Unknown artist",
-                AlbumId = a.id or "",
-                Uri = a.uri or "",
-                Cover = CacheImage(a.id, coverUrl),
-            })
+        for _, a in ipairs(Search("album", q, offset)) do
+            if type(a) == "table" then
+                local entry = ToTrack(a, a)
+                entry.Album = entry.Artist
+                table.insert(out, entry)
+            end
         end
         return out
     end
 
     local function SearchArtists(q, offset)
-        local d = MakeRequest("search?type=artist&limit=" .. SearchPageSize .. "&offset=" .. (offset or 0) .. "&q=" .. HttpService:UrlEncode(q))
         local out = {}
-        if not d or not d.artists or not d.artists.items then return out end
-        for _, a in d.artists.items do
-            local coverUrl = a.images and a.images[3] and a.images[3].url
-                or a.images and a.images[2] and a.images[2].url
-                or a.images and a.images[1] and a.images[1].url
-            table.insert(out, {
-                Title = a.name or "Unknown artist",
-                Album = "Artist",
-                Artist = a.name or "Unknown artist",
-                Uri = a.uri or "",
-                Cover = CacheImage("artist_" .. tostring(a.id or a.name), coverUrl),
-                IsArtist = true,
-            })
+        for _, a in ipairs(Search("artist", q, offset)) do
+            if type(a) == "table" then
+                table.insert(out, {
+                    Title = a.name or "Unknown artist",
+                    Album = "Artist",
+                    Artist = a.name or "Unknown artist",
+                    Uri = a.uri or "",
+                    Cover = PickImage(a.images, 3),
+                    IsArtist = true,
+                })
+            end
         end
         return out
     end
@@ -6690,21 +6898,11 @@ function Library:CreateSpotifyPlayer()
         if not d or type(d) ~= "table" or type(d.tracks) ~= "table" or type(d.tracks.items) ~= "table" then
             return out
         end
-        local coverUrl = d.images and d.images[3] and d.images[3].url
-            or d.images and d.images[2] and d.images[2].url
-            or d.images and d.images[1] and d.images[1].url
-        for _, t in d.tracks.items do
-            local artists = {}
-            for _, a in t.artists or {} do table.insert(artists, a.name) end
-            table.insert(out, {
-                Title = t.name or "Unknown track",
-                Artist = #artists > 0 and table.concat(artists, ", ") or "Unknown artist",
-                Album = d.name or "Unknown album",
-                AlbumId = albumId,
-                Uri = t.uri or "",
-                Cover = CacheImage(albumId, coverUrl),
-                IsAlbumTrack = true,
-            })
+        for _, t in ipairs(d.tracks.items) do
+            local entry = ToTrack(t, d)
+            entry.AlbumId = albumId
+            entry.IsAlbumTrack = true
+            table.insert(out, entry)
             if #out >= 50 then break end
         end
         return out
@@ -6751,7 +6949,7 @@ function Library:CreateSpotifyPlayer()
             local r = SearchResults[i]
             if r then
                 btn.Frame.Visible     = true
-                btn.Cover.Image       = r.Cover or PlaceholderImage
+                SetImage(btn.Cover, r.Cover)
                 btn.Title.Text        = r.Title
                 if r.IsBack then
                     btn.Album.Text = r.Album or "Return to search results"
@@ -6762,7 +6960,7 @@ function Library:CreateSpotifyPlayer()
                 end
             else
                 btn.Frame.Visible = false
-                btn.Cover.Image   = PlaceholderImage
+                SetImage(btn.Cover, nil)
                 btn.Title.Text    = ""
                 btn.Album.Text    = ""
             end
@@ -6839,6 +7037,8 @@ function Library:CreateSpotifyPlayer()
         Spotify:Center()
 
         if bool then
+            Net.QueueAt = 0
+            RefreshSoon()
             if UserProfile then
                 ApplyProfileToUI()
             else
@@ -6849,9 +7049,7 @@ function Library:CreateSpotifyPlayer()
             end
 
             if SidebarTab == "lyrics" and CurrentTrack then
-                if CurrentLyricsTrackId == CurrentTrack.TrackId and #CurrentLyrics == 0 and not CurrentLyricsLoading then
-                    LoadLyricsForTrack(CurrentTrack)
-                end
+                LoadLyricsForTrack(CurrentTrack)
             end
         end
     end
@@ -6870,7 +7068,10 @@ function Library:CreateSpotifyPlayer()
             UpdateResults()
             return
         end
-        local results = SearchByFilter(trimmed, 0)
+        Net.BrowseGen += 1
+        SearchLoadingMore = false
+        local ok, results = pcall(SearchByFilter, trimmed, 0)
+        results = ok and results or {}
         if Destroyed or myGen ~= SearchGen then return end
         SearchTrackResults = results
         SearchResults = SearchTrackResults
@@ -6892,9 +7093,10 @@ function Library:CreateSpotifyPlayer()
         SearchLoadingMore = true
         local myGen = SearchGen
         task.spawn(function()
-            local more = SearchByFilter(SearchActiveQuery, SearchOffset)
-            SearchLoadingMore = false
+            local ok, more = pcall(SearchByFilter, SearchActiveQuery, SearchOffset)
             if Destroyed or myGen ~= SearchGen then return end
+            SearchLoadingMore = false
+            more = ok and more or {}
             for _, r in ipairs(more) do
                 if #SearchTrackResults >= SearchMaxResults then break end
                 table.insert(SearchTrackResults, r)
@@ -6942,6 +7144,8 @@ function Library:CreateSpotifyPlayer()
         if Destroyed then return end
         Destroyed = true
         SkippingTo = false
+        Images.Queue, Images.Pending = {}, {}
+        Lyr.Pool = {}
 
         for _, conn in ipairs(Connections) do
             pcall(function() conn:Disconnect() end)
@@ -6974,7 +7178,7 @@ function Library:CreateSpotifyPlayer()
     function Spotify:SetVisibility(b) IsVisible = b ApplyVisibility() end
     function Spotify:Center()
         task.wait()
-        if Destroyed then return end
+        if Destroyed or not Items["SpotifyPlayer"] then return end
         if CustomPosition then
             Items["SpotifyPlayer"].AnchorPoint = Vector2.new(0, 0)
             Items["SpotifyPlayer"].Position = CustomPosition
@@ -6995,6 +7199,7 @@ function Library:CreateSpotifyPlayer()
         Token = TokenConfig.AccessToken
         UserProfile = nil
         ProfileAttempted = false
+        Net.RateUntil, Net.QueueKey = 0, nil
         WriteToken(TokenConfig)
         Spotify:Refresh()
         if IsExpanded then LoadProfileAsync() end
@@ -7003,8 +7208,7 @@ function Library:CreateSpotifyPlayer()
         Cleanup()
     end
 
-    function Spotify:Refresh()
-        if Destroyed then return false end
+    local function DoRefresh()
         if not Request then SetDisplay(nil, "Executor request API unavailable") return false end
         if Token == "" and TokenConfig.RefreshToken == "" then
             SetDisplay(nil, "Add a token or refresh config to " .. TokenPath)
@@ -7014,19 +7218,64 @@ function Library:CreateSpotifyPlayer()
             SetDisplay(nil, "token.txt needs client_id and client_secret")
             return false
         end
-        if not EnsureAccessToken() then SetDisplay(nil, "Could not refresh Spotify token") return false end
+        if not EnsureAccessToken() then
+            if not CurrentTrack then SetDisplay(nil, "Could not refresh Spotify token") end
+            return false
+        end
 
-        local track = GetCurrentTrack()
-        if not track then
-            local me = MakeRequest("me")
-            if me == nil then
+        local track, state, status = GetCurrentTrack()
+        if Destroyed then return false end
+
+        if state == "error" then
+            -- keep what is on screen through hiccups and rate limits
+            if status == 401 then
                 SetDisplay(nil, "Invalid token in " .. TokenPath)
-                return false
+            elseif not CurrentTrack then
+                Items["Album"].Text = status == 429 and "Rate limited, retrying soon" or "Waiting for Spotify"
+            end
+            return false
+        end
+
+        if track then
+            -- don't let a stale reply undo a click that was just made
+            if os.clock() < Net.PlayLockUntil then track.IsPlaying = LastKnownPlaying end
+            if os.clock() < Net.SeekLockUntil and CurrentTrack and CurrentTrack.TrackId == track.TrackId then
+                track.Progress, track.UpdatedAt = CurrentTrack.Progress, CurrentTrack.UpdatedAt
             end
         end
         SetDisplay(track, "Nothing is currently playing")
-        SetQueueDisplay(track, GetQueue(), "No upcoming tracks.")
-        return track ~= nil
+        if not track then return false end
+
+        -- the queue is only fetched when visible and possibly changed
+        if IsExpanded and SidebarTab == "queue" then
+            local key = track.TrackId .. tostring(track.Shuffle)
+            if key ~= Net.QueueKey or os.clock() - Net.QueueAt > 8 then
+                local queue = GetQueue()
+                if queue and not Destroyed then
+                    Net.QueueKey, Net.QueueAt = key, os.clock()
+                    SetQueueDisplay(track, queue, "No upcoming tracks.")
+                end
+            end
+        end
+        return true
+    end
+
+    -- one refresh at a time; extra calls schedule a single follow-up
+    function Spotify:Refresh()
+        if Destroyed then return false end
+        if Net.Refreshing then
+            Net.Again = true
+            return CurrentTrack ~= nil
+        end
+        Net.Refreshing = true
+        local ok, result = pcall(DoRefresh)
+        Net.Refreshing = false
+        if not ok and not Destroyed then warn("[Spotify] refresh error: " .. tostring(result)) end
+        if Net.Again then
+            Net.Again = false
+            RefreshSoon()
+        end
+        return ok and result or false
     end
 
     for i, btn in ResultButtons do
@@ -7046,10 +7295,13 @@ function Library:CreateSpotifyPlayer()
                 RefreshSoon()
                 return
             end
+            Net.BrowseGen += 1
+            local browse = Net.BrowseGen
             if r.IsArtist then
                 local tracks = {}
                 for page = 0, 2 do
                     local chunk = SearchTracks('artist:"' .. r.Title .. '"', page * SearchPageSize)
+                    if Destroyed or browse ~= Net.BrowseGen then return end
                     for _, tr in ipairs(chunk) do table.insert(tracks, tr) end
                     if #chunk < SearchPageSize then break end
                 end
@@ -7067,7 +7319,9 @@ function Library:CreateSpotifyPlayer()
                 return
             end
             SearchAlbumBrowse = r.AlbumId
-            SearchResults = GetAlbumTracks(r.AlbumId)
+            local albumTracks = GetAlbumTracks(r.AlbumId)
+            if Destroyed or browse ~= Net.BrowseGen then return end
+            SearchResults = albumTracks
             if #SearchResults > 0 then
                 table.insert(SearchResults, 1, {
                     Title = "< Back",
@@ -7141,15 +7395,18 @@ function Library:CreateSpotifyPlayer()
     end)
 
     Connect(Items["PlayPause"].MouseButton1Click, function()
-        if LastKnownPlaying then
-            LastKnownPlaying = false
-            if CurrentTrack then CurrentTrack.IsPlaying = false end
-            Pause()
-        else
-            LastKnownPlaying = true
-            if CurrentTrack then CurrentTrack.IsPlaying = true end
-            Resume()
+        local play = not LastKnownPlaying
+        if CurrentTrack then
+            if CurrentTrack.IsPlaying then
+                CurrentTrack.Progress = math.min(
+                    CurrentTrack.Progress + (tick() - CurrentTrack.UpdatedAt) * 1000, CurrentTrack.Duration)
+            end
+            CurrentTrack.UpdatedAt = tick()
+            CurrentTrack.IsPlaying = play
         end
+        LastKnownPlaying = play
+        Net.PlayLockUntil = os.clock() + 1.5
+        task.spawn(play and Resume or Pause)
         if Icons["PlayPause"] then
             Icons["PlayPause"].Image = LastKnownPlaying
                 and "rbxassetid://9607545382"
@@ -7159,12 +7416,12 @@ function Library:CreateSpotifyPlayer()
     end)
 
     Connect(Items["Shuffle"].MouseButton1Click, function()
-        Shuffle(not (CurrentTrack and CurrentTrack.Shuffle))
+        task.spawn(Shuffle, not (CurrentTrack and CurrentTrack.Shuffle))
         RefreshSoon()
     end)
 
     Connect(Items["Previous"].MouseButton1Click, function()
-        Previous()
+        task.spawn(Previous)
         if Icons["Previous"] then
             Tween(Icons["Previous"], { ImageColor3 = Library.AccentColor }, TweenInfo.new(0.1))
             task.delay(0.25, function()
@@ -7178,7 +7435,7 @@ function Library:CreateSpotifyPlayer()
     end)
 
     Connect(Items["Skip"].MouseButton1Click, function()
-        Next()
+        task.spawn(Next)
         if Icons["Skip"] then
             Tween(Icons["Skip"], { ImageColor3 = Library.AccentColor }, TweenInfo.new(0.1))
             task.delay(0.25, function()
@@ -7193,7 +7450,7 @@ function Library:CreateSpotifyPlayer()
 
     Connect(Items["Repeat"].MouseButton1Click, function()
         local on = CurrentTrack and CurrentTrack.RepeatState and CurrentTrack.RepeatState ~= "off"
-        Repeat(not on)
+        task.spawn(Repeat, not on)
         RefreshSoon()
     end)
 
@@ -7227,7 +7484,7 @@ function Library:CreateSpotifyPlayer()
         if not VolumeDragging then return end
         if not IsClick(input) then return end
         VolumeDragging = false
-        SendVolume(Volume)
+        task.spawn(SendVolume, Volume)
     end)
 
     Connect(Items["ProgressHitbox"].InputBegan, function(input)
@@ -7251,7 +7508,8 @@ function Library:CreateSpotifyPlayer()
             and input.UserInputType ~= Enum.UserInputType.Touch then return end
         Seeking = false
         if CurrentTrack then
-            Seek(CurrentTrack.Progress)
+            Net.SeekLockUntil = os.clock() + 1.2
+            task.spawn(Seek, CurrentTrack.Progress)
             RefreshSoon()
         end
     end)
@@ -7263,57 +7521,63 @@ function Library:CreateSpotifyPlayer()
         end
     end)
 
-    Connect(Items["LyricsScroll"]:GetPropertyChangedSignal("AbsoluteSize"), function()
-        if Destroyed then return end
-        if Items["LyricsScroll"].Visible then
-            ResizeLyricsCanvas()
+    New("UIListLayout", { Name="\0", Parent=Items["LyricsScroll"],
+        SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,2) })
+
+    local function Alive()
+        return not Destroyed and Library and Items["SpotifyPlayer"] and Items["SpotifyPlayer"].Parent
+    end
+
+    -- polling: faster while playing, slower while paused or hidden
+    task.spawn(function()
+        while Alive() do
+            if not SkippingTo then Spotify:Refresh() end
+            local started = os.clock()
+            while Alive() do
+                local delay = (IsVisible and LastKnownPlaying) and PollInterval or IdleInterval
+                -- check again right as the current song ends
+                if CurrentTrack and CurrentTrack.IsPlaying then
+                    local left = (CurrentTrack.Duration - CurrentTrack.Progress) / 1000
+                    if left > 0 then delay = math.clamp(left + 0.3, 0.5, delay) end
+                end
+                if os.clock() - started >= delay then break end
+                task.wait(0.25)
+            end
         end
     end)
 
+    -- progress bar and lyric highlight
     task.spawn(function()
-        while not Destroyed and Library and Items["SpotifyPlayer"] and Items["SpotifyPlayer"].Parent do
-            if not SkippingTo then
-                local ok, err = pcall(function()
-                    Spotify:Refresh()
-                end)
-                if not ok then
-                    warn("refresh error: " .. tostring(err))
+        while Alive() do
+            local ok, err = pcall(function()
+                if Seeking and CurrentTrack then
+                    SetSeekingFromInput({ Position = UserInputService:GetMouseLocation() })
                 end
-            end
-            task.wait(PollInterval)
-        end
-    end)
-
-    task.spawn(function()
-        while not Destroyed and Library and Items["SpotifyPlayer"] and Items["SpotifyPlayer"].Parent do
-            if Seeking and CurrentTrack then
-                SetSeekingFromInput({ Position = UserInputService:GetMouseLocation() })
-            end
-            if CurrentTrack and CurrentTrack.IsPlaying and not Seeking then
-                local p = math.min(CurrentTrack.Progress + ((tick() - CurrentTrack.UpdatedAt) * 1000),
-                                   CurrentTrack.Duration)
-                SetProgress(p, CurrentTrack.Duration, true)
-                if SidebarTab == "lyrics" and CurrentLyricsSynced and #CurrentLyrics > 0 then
-                    UpdateLyricsHighlight(p)
+                if IsVisible and CurrentTrack and CurrentTrack.IsPlaying and not Seeking then
+                    local p = math.min(CurrentTrack.Progress + ((tick() - CurrentTrack.UpdatedAt) * 1000),
+                                       CurrentTrack.Duration)
+                    SetProgress(p, CurrentTrack.Duration, true)
+                    if IsExpanded and SidebarTab == "lyrics" then
+                        UpdateLyricsHighlight(p)
+                    end
                 end
-            end
+            end)
+            if not ok then warn("[Spotify] progress error: " .. tostring(err)) end
             task.wait(0.1)
         end
     end)
 
-    -- cover spin: eases up to speed when playing, glides to a stop when paused
-    task.spawn(function()
-        while not Destroyed and Library and Items["SpotifyPlayer"] and Items["SpotifyPlayer"].Parent do
-            local target = (CurrentTrack and LastKnownPlaying) and 0.8 or 0
-            CoverSpeed = CoverSpeed + (target - CoverSpeed) * 0.06
-            if target == 0 and CoverSpeed < 0.005 then CoverSpeed = 0 end
-            if CoverSpeed > 0 then
-                CoverSpin = (CoverSpin + CoverSpeed) % 360
-                if Items["Cover"] and Items["Cover"].Parent then
-                    Items["Cover"].Rotation = CoverSpin
-                end
-            end
-            task.wait(0.03)
+    -- cover spin: frame-rate independent, eases up and glides to a stop
+    Connect(RunService.Heartbeat, function(dt)
+        if Destroyed or not IsVisible then return end
+        local cover = Items["Cover"]
+        if not cover or not cover.Parent then return end
+        local target = (CurrentTrack and LastKnownPlaying) and 27 or 0 -- degrees per second
+        CoverSpeed += (target - CoverSpeed) * math.min(dt * 2, 1)
+        if target == 0 and CoverSpeed < 0.2 then CoverSpeed = 0 end
+        if CoverSpeed > 0 then
+            CoverSpin = (CoverSpin + CoverSpeed * dt) % 360
+            cover.Rotation = CoverSpin
         end
     end)
 
