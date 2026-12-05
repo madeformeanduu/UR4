@@ -5136,11 +5136,12 @@ function Library:CreateSpotifyPlayer()
             return nil
         end
 
+        -- names must stay very short: getcustomasset copies the file deep inside
+        -- Roblox's content folder, where long paths fail on Windows
         local function KeyFor(url)
             local hash = 5381
             for i = 1, #url do hash = (hash * 33 + url:byte(i)) % 4294967296 end
-            local tail = (url:match("([^/?]+)[^/]*$") or "img"):gsub("[^%w]", "")
-            return tail:sub(-40) .. "_" .. string.format("%08x", hash)
+            return string.format("%08x", hash)
         end
 
         -- some executors can't register files in nested folders, so try the
@@ -5149,7 +5150,7 @@ function Library:CreateSpotifyPlayer()
         local Preferred, LastError, Warned
 
         local function PathIn(location, name)
-            if location == "" then return "spc_" .. name end
+            if location == "" then return "s" .. name end
             return location .. name
         end
 
