@@ -7615,7 +7615,6 @@ function Library:CreateSpotifyPlayer()
         end
     end
 
-    -- 3D lyrics: locked in front of the camera, brick letters or floating text
     function Spotify:Set3DLyrics(enabled)
         local World = Lyr.World
         if not Destroyed and Lyr.RefreshToggle then
@@ -7644,7 +7643,6 @@ function Library:CreateSpotifyPlayer()
             return 1 - (1 - t) ^ 3
         end
 
-        -- merges syllables into words and estimates timing when the source has none
         local function SplitWords(line, finish)
             local words = {}
             if line.Words then
@@ -7948,7 +7946,6 @@ function Library:CreateSpotifyPlayer()
                     if status then t = math.clamp((now - piece.Born) * 1000 / ENTRY, 0, 1) end
                     local eased = EaseOut(t)
                     local alpha = eased * (1 - leaving)
-                    -- slight overshoot so each word pops
                     local scale = 0.55 + 0.45 * eased + math.sin(t * math.pi) * 0.12
                     local cy = word.CY + (1 - eased) * word.H * 0.6
                     local size = UDim2.fromScale(word.W * scale, word.H * scale)
@@ -8047,7 +8044,7 @@ function Library:CreateSpotifyPlayer()
             return Show
         end
 
-        Lyr.RefreshToggle = Row(1, "3D lyrics", "Enabled", { { "Off", false }, { "On", true } })
+        Lyr.RefreshToggle = Row(1, "3D lyrics", "Enabled", { { "Off", true }, { "On", false } })
         Row(2, "Size", "Size", { { "Small", 0.7 }, { "Normal", 1 }, { "Large", 1.4 } })
         Row(3, "Distance", "Distance", { { "Near", 9 }, { "Normal", 13 }, { "Far", 20 } })
         Row(4, "Position", "Height", { { "Low", -3.5 }, { "Normal", -1.8 }, { "High", 2.5 } })
