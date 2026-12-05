@@ -6736,7 +6736,7 @@ function Library:CreateSpotifyPlayer()
         if trackChanged then
             CurrentLyricsTrackId = data.TrackId
             ResetLyrics()
-            if SidebarTab == "lyrics" then
+            if SidebarTab == "lyrics" or Lyr.World then
                 LoadLyricsForTrack(data)
             end
             if SidebarTab == "recent" then
@@ -7269,6 +7269,7 @@ function Library:CreateSpotifyPlayer()
     local function Cleanup()
         if Destroyed then return end
         Destroyed = true
+        Spotify:Set3DLyrics(false)
         SkippingTo = false
         Images.Queue, Images.Pending = {}, {}
         Lyr.Pool = {}
@@ -7299,6 +7300,108 @@ function Library:CreateSpotifyPlayer()
         Icons = {}
         UserProfile = nil
         ProfileLoading = false
+    end
+
+    -- 3D lyrics floating in front of the camera
+    function Spotify:Set3DLyrics(enabled)
+        local World = Lyr.World
+        if not enabled then
+            if World then
+                Lyr.World = nil
+                World.Connection:Disconnect()
+                for _, line in ipairs(World.Lines) do line.Part:Destroy() end
+            end
+            return
+        end
+        if World or Destroyed then return end
+
+        World = { Lines = {}, Text = nil, Base = nil }
+        Lyr.World = World
+
+        local function CurrentText()
+            if not CurrentTrack or not CurrentLyricsSynced then return "" end
+            local ms = CurrentTrack.Progress
+            if CurrentTrack.IsPlaying then
+                ms = math.min(ms + (tick() - CurrentTrack.UpdatedAt) * 1000, CurrentTrack.Duration)
+            end
+            local text = ""
+            for _, line in ipairs(CurrentLyrics) do
+                if line.Time > ms then break end
+                text = line.Text
+            end
+            return text
+        end
+
+        local function Spawn(text, camera)
+            local part = Instance.new("Part")
+            part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+            part.CastShadow = false
+            part.Transparency = 1
+            part.Size = Vector3.new(14, 2.4, 0.05)
+
+            local gui = Instance.new("SurfaceGui")
+            gui.Face = Enum.NormalId.Front
+            gui.AlwaysOnTop = true
+            gui.LightInfluence = 0
+            gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+            gui.PixelsPerStud = 50
+            gui.Parent = part
+
+            local label = Instance.new("TextLabel")
+            label.BackgroundTransparency = 1
+            label.Size = UDim2.fromScale(1, 1)
+            label.Font = Enum.Font.GothamBlack
+            label.TextScaled = true
+            label.TextWrapped = true
+            label.Text = text
+            label.TextColor3 = Library.FontColor
+            label.TextTransparency = 1
+            label.Parent = gui
+
+            local stroke = Instance.new("UIStroke")
+            stroke.Color = Library.AccentColor
+            stroke.Thickness = 2
+            stroke.Transparency = 1
+            stroke.Parent = label
+
+            part.CFrame = World.Base * CFrame.new(0, -3, -13) * CFrame.Angles(0, math.pi, 0)
+            part.Parent = camera
+            table.insert(World.Lines, 1, { Part = part, Label = label, Stroke = stroke, Y = -3, Alpha = 1 })
+        end
+
+        World.Connection = RunService.RenderStepped:Connect(function(dt)
+            local camera = workspace.CurrentCamera
+            if not camera then return end
+
+            -- trail slightly behind the camera so the text feels like it is in the world
+            World.Base = World.Base and World.Base:Lerp(camera.CFrame, 1 - math.exp(-8 * dt)) or camera.CFrame
+
+            local text = CurrentText()
+            if text ~= World.Text then
+                World.Text = text
+                if text ~= "" then Spawn(text, camera) end
+            end
+
+            local ease = 1 - math.exp(-10 * dt)
+            for i = #World.Lines, 1, -1 do
+                local line = World.Lines[i]
+                local current = i == 1 and World.Text ~= ""
+                local targetY = current and -1.8 or (-1.8 + i * 1.7)
+                local targetAlpha = current and 0 or (i <= 2 and 0.65 or 1)
+                line.Y += (targetY - line.Y) * ease
+                line.Alpha += (targetAlpha - line.Alpha) * ease
+                line.Label.TextTransparency = line.Alpha
+                line.Stroke.Transparency = line.Alpha
+                line.Part.CFrame = World.Base * CFrame.new(0, line.Y, -13) * CFrame.Angles(0, math.pi, 0)
+
+                if i > 2 and line.Alpha > 0.95 then
+                    line.Part:Destroy()
+                    table.remove(World.Lines, i)
+                end
+            end
+        end)
+
+        if CurrentTrack then LoadLyricsForTrack(CurrentTrack) end
     end
 
     function Spotify:SetVisibility(b) IsVisible = b ApplyVisibility() end
