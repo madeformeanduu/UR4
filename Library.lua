@@ -6462,7 +6462,97 @@ function Library:CreateSpotifyPlayer()
             return nil, reached
         end
 
-        local Providers = { FromLrclib, FromNetease, FromKugou, FromLyricsOvh }
+        -- word-by-word providers
+        local function WordResult(lines)
+            if #lines == 0 then return nil end
+            table.sort(lines, function(a, b) return a.Time < b.Time end)
+            return { Synced = "", Plain = "", Parsed = lines, HasSynced = true, HasWords = true, Instrumental = false }
+        end
+
+        local LyricsPlusHosts = {
+            "https://lyricsplus.binimum.org",
+            "https://lyricsplus.atomix.one",
+            "https://lyricsplus.prjktla.workers.dev",
+            "https://lyricsplus-seven.vercel.app",
+            "https://lyrics-plus-backend.vercel.app",
+        }
+
+        local function FromLyricsPlus(q)
+            local query = "/v2/lyrics/get?title=" .. Encode(q.Title) .. "&artist=" .. Encode(q.Artist)
+            if q.Album ~= "" then query = query .. "&album=" .. Encode(q.Album) end
+            if q.Duration > 0 then query = query .. "&duration=" .. math.floor(q.Duration / 1000) end
+
+            for _, host in ipairs(LyricsPlusHosts) do
+                local data, reached = HttpJSON(host .. query)
+                if data and data.type == "Word" and type(data.lyrics) == "table" then
+                    local lines = {}
+                    for _, line in ipairs(data.lyrics) do
+                        local words, text = {}, ""
+                        for _, part in ipairs(line.syllabus or {}) do
+                            if tonumber(part.time) and type(part.text) == "string" then
+                                table.insert(words, { Time = tonumber(part.time), Text = part.text })
+                                text = text .. part.text
+                            end
+                        end
+                        if #words > 0 and tonumber(line.time) then
+                            table.insert(lines, { Time = tonumber(line.time), Text = Trim(text), Words = words })
+                        end
+                    end
+                    return WordResult(lines), true
+                end
+                -- a mirror that answered is enough, only try the next one if it was down
+                if reached then return nil, true end
+            end
+            return nil, false
+        end
+
+        local function FromNeteaseWords(q)
+            local headers = { ["Referer"] = "https://music.163.com/", ["User-Agent"] = "Mozilla/5.0" }
+            local data, reached = HttpJSON("https://music.163.com/api/search/get?type=1&limit=8&s="
+                .. Encode(q.Title .. " " .. q.Artist), headers)
+            local songs = data and type(data.result) == "table" and data.result.songs
+            for _, song in ipairs(songs or {}) do
+                local artistOk = false
+                for _, a in ipairs(song.artists or {}) do
+                    if Overlaps(Simplify(a.name), Simplify(q.Artist)) then artistOk = true end
+                end
+                if artistOk and IsMatch(q, song.name, tonumber(song.duration)) then
+                    local lyric = HttpJSON("https://music.163.com/api/song/lyric/v1?cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0&id="
+                        .. string.format("%.0f", song.id), headers)
+                    local yrc = lyric and type(lyric.yrc) == "table" and lyric.yrc.lyric
+                    if type(yrc) ~= "string" then return nil, true end
+
+                    local lines = {}
+                    for raw in yrc:gmatch("[^\r\n]+") do
+                        local start, body = raw:match("^%[(%d+),%d+%](.*)$")
+                        if start then
+                            local words, text = {}, ""
+                            -- format: (start,duration,0)word(start,duration,0)word
+                            local marked = body .. "(0,0,0)"
+                            local position, time = 1, nil
+                            while true do
+                                local from, to, stamp = marked:find("%((%d+),%d+,%d+%)", position)
+                                if not from then break end
+                                if time then
+                                    local word = marked:sub(position, from - 1)
+                                    table.insert(words, { Time = time, Text = word })
+                                    text = text .. word
+                                end
+                                time, position = tonumber(stamp), to + 1
+                            end
+                            local credit = text:find("作词") or text:find("作曲") or text:find("编曲") or text:find("制作人")
+                            if #words > 0 and not credit then
+                                table.insert(lines, { Time = tonumber(start), Text = Trim(text), Words = words })
+                            end
+                        end
+                    end
+                    return WordResult(lines), true
+                end
+            end
+            return nil, reached
+        end
+
+        local Providers = { FromLyricsPlus, FromNeteaseWords, FromLrclib, FromNetease, FromKugou, FromLyricsOvh }
 
         -- returns result, anyProviderAnswered. Synced lyrics beat plain ones.
         function GetLyrics(track, stillWanted)
@@ -6490,7 +6580,7 @@ function Library:CreateSpotifyPlayer()
         end
 
         local function PathFor(trackId)
-            return LyricsFolder .. "/" .. (tostring(trackId):gsub("[^%w_%-]", "_")) .. ".json"
+            return LyricsFolder .. "/" .. (tostring(trackId):gsub("[^%w_%-]", "_")) .. "_w.json"
         end
 
         function ReadLyricsFile(trackId)
@@ -6501,6 +6591,9 @@ function Library:CreateSpotifyPlayer()
             end)
             if not ok or type(saved) ~= "table" then return nil end
             if saved.Instrumental then return Instrumental() end
+            if type(saved.Words) == "table" and #saved.Words > 0 then
+                return { Synced = "", Plain = "", Parsed = saved.Words, HasSynced = true, HasWords = true, Instrumental = false }
+            end
             return MakeResult(saved.Synced, saved.Plain)
         end
 
@@ -6508,6 +6601,7 @@ function Library:CreateSpotifyPlayer()
             pcall(function()
                 writefile(PathFor(trackId), HttpService:JSONEncode({
                     Synced = result.Synced, Plain = result.Plain, Instrumental = result.Instrumental,
+                    Words = result.HasWords and result.Parsed or nil,
                 }))
             end)
         end
@@ -7324,12 +7418,31 @@ function Library:CreateSpotifyPlayer()
             if CurrentTrack.IsPlaying then
                 ms = math.min(ms + (tick() - CurrentTrack.UpdatedAt) * 1000, CurrentTrack.Duration)
             end
-            local text = ""
+            local active
             for _, line in ipairs(CurrentLyrics) do
                 if line.Time > ms then break end
-                text = line.Text
+                active = line
             end
-            return text
+            if not active then return "" end
+
+            local function Escape(value)
+                return (value:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+            end
+
+            if not active.Words then
+                local plain = Escape(active.Text)
+                return plain, plain
+            end
+
+            local rich = {}
+            for _, word in ipairs(active.Words) do
+                if word.Time <= ms then
+                    table.insert(rich, Escape(word.Text))
+                else
+                    table.insert(rich, '<font transparency="0.7">' .. Escape(word.Text) .. '</font>')
+                end
+            end
+            return table.concat(rich), Escape(active.Text)
         end
 
         local function Spawn(text, camera)
@@ -7353,6 +7466,7 @@ function Library:CreateSpotifyPlayer()
             label.Font = Enum.Font.GothamBlack
             label.TextScaled = true
             label.TextWrapped = true
+            label.RichText = true
             label.Text = text
             label.TextColor3 = Library.FontColor
             label.TextTransparency = 1
@@ -7376,10 +7490,13 @@ function Library:CreateSpotifyPlayer()
             -- trail slightly behind the camera so the text feels like it is in the world
             World.Base = World.Base and World.Base:Lerp(camera.CFrame, 1 - math.exp(-8 * dt)) or camera.CFrame
 
-            local text = CurrentText()
-            if text ~= World.Text then
-                World.Text = text
-                if text ~= "" then Spawn(text, camera) end
+            local rich, key = CurrentText()
+            key = key or ""
+            if key ~= World.Text then
+                World.Text = key
+                if key ~= "" then Spawn(rich, camera) end
+            elseif key ~= "" and World.Lines[1] and World.Lines[1].Label.Text ~= rich then
+                World.Lines[1].Label.Text = rich
             end
 
             local ease = 1 - math.exp(-10 * dt)
