@@ -4946,6 +4946,7 @@ end;
 
 Players.PlayerAdded:Connect(OnPlayerChange);
 Players.PlayerRemoving:Connect(OnPlayerChange);
+
 function Library:CreateSpotifyPlayer()
     local Spotify = {}
     local HttpService       = game:GetService("HttpService")
@@ -5143,8 +5144,12 @@ function Library:CreateSpotifyPlayer()
         end
 
         local function ToAsset(path)
-            local ok, asset = pcall(GetCustomAsset, path)
-            if ok and type(asset) == "string" and asset ~= "" then return asset end
+            local ok, asset = pcall(function() return getcustomasset(path) end)
+            if not ok and getsynasset then
+                ok, asset = pcall(function() return getsynasset(path) end)
+            end
+            if ok and asset then return tostring(asset) end
+            warn("[Spotify] getcustomasset failed for " .. path .. ": " .. tostring(asset))
             return nil
         end
 
@@ -5165,14 +5170,15 @@ function Library:CreateSpotifyPlayer()
         end
 
         local function Download(url)
+            local ok, body = pcall(function() return game:HttpGet(url) end)
+            if ok and Extension(body) then return body end
             if Request then
-                local ok, resp = pcall(Request, { Url = url, Method = "GET" })
-                if ok and resp and resp.StatusCode == 200 and Extension(resp.Body) then
+                local sent, resp = pcall(Request, { Url = url, Method = "GET" })
+                if sent and resp and resp.StatusCode == 200 and Extension(resp.Body) then
                     return resp.Body
                 end
             end
-            local ok, body = pcall(function() return game:HttpGet(url) end)
-            if ok and Extension(body) then return body end
+            warn("[Spotify] image download failed: " .. url)
             return nil
         end
 
