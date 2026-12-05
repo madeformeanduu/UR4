@@ -7400,7 +7400,222 @@ function Library:CreateSpotifyPlayer()
         ProfileLoading = false
     end
 
-    -- 3D lyrics: short pieces anchored in the world, each word eases in on its own timing
+    -- 3D brick letters. Everything lives in this one table to save local registers.
+    Lyr.Bricks = { Pool = {}, Glyphs = {}, Current = nil, Old = {} }
+
+    do
+        -- 5x5 pixel font, one number (0-31) per row, top to bottom
+        local source = "A:14,17,31,17,17 B:30,17,30,17,30 C:15,16,16,16,15 D:30,17,17,17,30 E:31,16,30,16,31 "
+            .. "F:31,16,30,16,16 G:15,16,19,17,15 H:17,17,31,17,17 I:31,4,4,4,31 J:7,2,2,18,12 K:17,18,28,18,17 "
+            .. "L:16,16,16,16,31 M:17,27,21,17,17 N:17,25,21,19,17 O:14,17,17,17,14 P:30,17,30,16,16 "
+            .. "Q:14,17,21,18,13 R:30,17,30,18,17 S:15,16,14,1,30 T:31,4,4,4,4 U:17,17,17,17,14 V:17,17,17,10,4 "
+            .. "W:17,17,21,27,17 X:17,10,4,10,17 Y:17,10,4,4,4 Z:31,2,4,8,31 0:14,19,21,25,14 1:4,12,4,4,14 "
+            .. "2:30,1,14,16,31 3:30,1,14,1,30 4:18,18,31,2,2 5:31,16,30,1,30 6:14,16,30,17,14 7:31,1,2,4,4 "
+            .. "8:14,17,14,17,14 9:14,17,15,1,14 !:4,4,4,0,4 ?:14,1,6,0,4 .:0,0,0,0,4 ,:0,0,0,4,8 "
+            .. "':4,4,0,0,0 -:0,0,14,0,0"
+        for char, rows in source:gmatch("(%S):([%d,]+)") do
+            local glyph = {}
+            for value in rows:gmatch("%d+") do table.insert(glyph, tonumber(value)) end
+            Lyr.Bricks.Glyphs[char] = glyph
+        end
+    end
+
+    -- uppercase text the font can draw, or nil when it has other alphabets
+    function Lyr.Bricks.Clean(text)
+        text = text:gsub("\226\128[\152\153]", "'"):gsub("\226\128[\147\148]", "-"):gsub("\226\128\166", "...")
+        if text:find("[\128-\255]") then return nil end
+        return (text:upper():gsub("[^A-Z0-9!%?%.,'%- ]", ""))
+    end
+
+    function Lyr.Bricks.Take()
+        local part = table.remove(Lyr.Bricks.Pool)
+        if not part then
+            part = Instance.new("Part")
+            part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+            part.CastShadow = false
+            part.Material = Enum.Material.SmoothPlastic
+        end
+        part.Transparency = 1
+        return part
+    end
+
+    function Lyr.Bricks.Free(group)
+        for _, brick in ipairs(group.Bricks) do
+            brick.Part.Parent = nil
+            table.insert(Lyr.Bricks.Pool, brick.Part)
+        end
+    end
+
+    function Lyr.Bricks.Retire()
+        local group = Lyr.Bricks.Current
+        if group then
+            group.Retired = os.clock()
+            table.insert(Lyr.Bricks.Old, group)
+            Lyr.Bricks.Current = nil
+        end
+        -- never keep more than one fading group around
+        while #Lyr.Bricks.Old > 1 do
+            Lyr.Bricks.Free(table.remove(Lyr.Bricks.Old, 1))
+        end
+    end
+
+    function Lyr.Bricks.Clear()
+        Lyr.Bricks.Retire()
+        for _, group in ipairs(Lyr.Bricks.Old) do Lyr.Bricks.Free(group) end
+        Lyr.Bricks.Old = {}
+        for _, part in ipairs(Lyr.Bricks.Pool) do part:Destroy() end
+        Lyr.Bricks.Pool = {}
+    end
+
+    -- splits a line into screens of at most two rows
+    function Lyr.Bricks.Plan(words)
+        local screens, rows, row = {}, {}, { Length = 0 }
+        local function PushRow()
+            if #row == 0 then return end
+            table.insert(rows, row)
+            row = { Length = 0 }
+            if #rows == 2 then
+                table.insert(screens, { Rows = rows, Time = rows[1][1].Time })
+                rows = {}
+            end
+        end
+        for _, word in ipairs(words) do
+            local text = Lyr.Bricks.Clean(word.Text)
+            if not text then return nil end
+            if text ~= "" then
+                if #row > 0 and row.Length + 1 + #text > 13 then PushRow() end
+                row.Length += (#row > 0 and 1 or 0) + #text
+                table.insert(row, { Text = text, Time = word.Time })
+            end
+        end
+        PushRow()
+        if #rows > 0 then table.insert(screens, { Rows = rows, Time = rows[1][1].Time }) end
+        return screens
+    end
+
+    function Lyr.Bricks.Build(screen, finish, camera)
+        Lyr.Bricks.Retire()
+
+        local options = Lyr.Options
+        local depth = options.Distance
+        local unit = 0.17 * options.Size * depth / 13
+        local widest = 1
+        for _, row in ipairs(screen.Rows) do widest = math.max(widest, row.Length * 6) end
+
+        -- shrink long words so they stay on screen
+        local view = math.tan(math.rad(camera.FieldOfView) / 2) * depth * 2
+            * camera.ViewportSize.X / math.max(camera.ViewportSize.Y, 1)
+        unit = math.min(unit, view * 0.6 / widest)
+
+        local group = { Bricks = {}, Parts = {}, Frames = {}, End = finish, Depth = depth }
+
+        for rowIndex, row in ipairs(screen.Rows) do
+            local x = -(row.Length * 6 - 1) * unit / 2
+            local y = (#screen.Rows - rowIndex) * unit * 7
+            for _, word in ipairs(row) do
+                local count = 0
+                for char in word.Text:gmatch(".") do
+                    local glyph = Lyr.Bricks.Glyphs[char]
+                    for line = 1, glyph and 5 or 0 do
+                        local column = 0
+                        while column < 5 do
+                            if bit32.btest(glyph[line], bit32.rshift(16, column)) then
+                                -- merge neighbouring pixels into one longer brick (fewer parts)
+                                local length = 1
+                                while column + length < 5 and bit32.btest(glyph[line], bit32.rshift(16, column + length)) do
+                                    length += 1
+                                end
+                                local part = Lyr.Bricks.Take()
+                                part.Size = Vector3.new(unit * length * 0.96, unit * 0.92, unit * 1.8)
+                                part.Parent = camera
+                                count += 1
+                                table.insert(group.Bricks, {
+                                    Part = part,
+                                    X = x + (column + length / 2) * unit,
+                                    Y = y + (5 - line) * unit,
+                                    -- bottom rows are laid first
+                                    Time = word.Time + (5 - line) * 35 + count * 3,
+                                    Shade = 1 - (line - 1) * 0.07,
+                                })
+                                table.insert(group.Parts, part)
+                                column += length
+                            else
+                                column += 1
+                            end
+                        end
+                    end
+                    x += unit * 6
+                end
+                x += unit * 6
+            end
+        end
+
+        -- pull closer once if a wall is in the way
+        local origin = camera.CFrame.Position
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { camera, Players.LocalPlayer.Character }
+        local hit = workspace:Raycast(origin, camera.CFrame.LookVector * depth, params)
+        group.Pull = hit and math.clamp((hit.Distance - 1) / depth, 0.35, 1) or 1
+
+        Lyr.Bricks.Current = group
+    end
+
+    -- locked to the camera, so there is no trailing
+    function Lyr.Bricks.Move(group, camera, ms, color)
+        local leaving = group.Retired and math.clamp((os.clock() - group.Retired) / 0.22, 0, 1) or 0
+        if leaving >= 1 then return false end
+
+        local tangent = math.tan(math.rad(camera.FieldOfView) / 2)
+        local drop = (-0.42 + (Lyr.Options.Height + 1.8) / 10) * tangent * group.Depth
+        local base = camera.CFrame * CFrame.new(0, drop * group.Pull, -group.Depth * group.Pull)
+        local pull = group.Pull
+
+        for i, brick in ipairs(group.Bricks) do
+            local t = math.clamp((ms + 150 - brick.Time) / 220, 0, 1)
+            local eased = 1 - (1 - t) ^ 3
+            local part = brick.Part
+
+            local alpha = t <= 0 and 1 or leaving
+            if brick.Alpha ~= alpha then
+                brick.Alpha = alpha
+                part.Transparency = alpha
+            end
+            if brick.Color ~= color then
+                brick.Color = color
+                part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
+            end
+            if brick.Pull ~= pull then
+                brick.Pull = pull
+                brick.Size = brick.Size or part.Size
+                part.Size = brick.Size * pull
+            end
+
+            local fall = (1 - eased) * 1.6 - leaving * leaving * 1.5
+            group.Frames[i] = base * CFrame.new(brick.X * pull, (brick.Y + fall) * pull, 0)
+        end
+
+        workspace:BulkMoveTo(group.Parts, group.Frames, Enum.BulkMoveMode.FireCFrameChanged)
+        return true
+    end
+
+    function Lyr.Bricks.Step(camera, ms, color)
+        local current = Lyr.Bricks.Current
+        if current then
+            if ms > current.End + 500 then
+                Lyr.Bricks.Retire()
+            else
+                Lyr.Bricks.Move(current, camera, ms, color)
+            end
+        end
+        for i = #Lyr.Bricks.Old, 1, -1 do
+            if not Lyr.Bricks.Move(Lyr.Bricks.Old[i], camera, ms, color) then
+                Lyr.Bricks.Free(table.remove(Lyr.Bricks.Old, i))
+            end
+        end
+    end
+
+    -- 3D lyrics: locked in front of the camera, brick letters or floating text
     function Spotify:Set3DLyrics(enabled)
         local World = Lyr.World
         if not Destroyed and Lyr.RefreshToggle then
@@ -7411,6 +7626,7 @@ function Library:CreateSpotifyPlayer()
             if World then
                 Lyr.World = nil
                 World.Connection:Disconnect()
+                Lyr.Bricks.Clear()
                 for _, piece in ipairs(World.Pieces) do piece.Part:Destroy() end
             end
             return
@@ -7421,7 +7637,7 @@ function Library:CreateSpotifyPlayer()
         Lyr.World = World
 
         local TextMeasure = game:GetService("TextService")
-        local Slots = { { -0.42, 0.34 }, { 0.40, 0.42 }, { -0.20, -0.22 }, { 0.30, -0.10 }, { -0.46, 0.04 }, { 0.12, 0.28 } }
+        local Slots = { { -0.14, -0.22 }, { 0.14, -0.24 }, { -0.08, -0.38 }, { 0.12, -0.36 }, { -0.16, -0.30 }, { 0.04, -0.20 } }
         local LEAD, ENTRY, EXIT, HOLD = 150, 360, 420, 500
 
         local function EaseOut(t)
@@ -7478,9 +7694,9 @@ function Library:CreateSpotifyPlayer()
             if options.Mode == "Scattered" then
                 World.Slot = (World.Slot + math.random(1, #Slots - 1) - 1) % #Slots + 1
                 local slot = Slots[World.Slot]
-                nx = slot[1] + (math.random() - 0.5) * 0.12
-                ny = slot[2] + (math.random() - 0.5) * 0.12
-                depth += (math.random() - 0.5) * 3
+                nx = slot[1] + (math.random() - 0.5) * 0.04
+                ny = slot[2] + (math.random() - 0.5) * 0.04
+                depth += (math.random() - 0.5)
             end
             local tangent = math.tan(math.rad(camera.FieldOfView) / 2)
             local aspect = camera.ViewportSize.X / math.max(camera.ViewportSize.Y, 1)
@@ -7553,8 +7769,7 @@ function Library:CreateSpotifyPlayer()
 
             local piece = {
                 Part = part, Words = {}, End = lineEnd, Retired = nil, Born = os.clock(),
-                Base = position, Offset = offset, Phase = math.random() * math.pi * 2,
-                Follow = options.Mode == "Centered",
+                Offset = camera.CFrame:PointToObjectSpace(position), Phase = math.random() * math.pi * 2,
             }
 
             local y = unit
@@ -7603,6 +7818,8 @@ function Library:CreateSpotifyPlayer()
 
         local function RetireAll()
             World.Pending = {}
+            World.Screens = nil
+            Lyr.Bricks.Retire()
             for _, piece in ipairs(World.Pieces) do
                 piece.Retired = piece.Retired or os.clock()
             end
@@ -7672,6 +7889,19 @@ function Library:CreateSpotifyPlayer()
                     World.Pending = {}
                     local finish = lines[index + 1] and lines[index + 1].Time or line.Time + 5000
                     local words = SplitWords(line, finish)
+                    World.Screens, World.Finish = nil, finish
+                    if Lyr.Options.Look == "Bricks" then
+                        World.Screens = Lyr.Bricks.Plan(words)
+                    end
+                    if World.Screens then
+                        -- brick letters replace any floating text
+                        for _, piece in ipairs(World.Pieces) do
+                            piece.Retired = piece.Retired or os.clock()
+                        end
+                        words = {}
+                    else
+                        Lyr.Bricks.Retire()
+                    end
                     local per = Lyr.Options.Mode == "Centered" and #words or 3
                     for first = 1, #words, math.max(per, 1) do
                         local group = {}
@@ -7681,11 +7911,18 @@ function Library:CreateSpotifyPlayer()
                         table.insert(World.Pending, { Words = group, End = finish })
                     end
                 end
+                while World.Screens and World.Screens[1] and ms + 150 >= World.Screens[1].Time do
+                    local screen = table.remove(World.Screens, 1)
+                    local upcoming = World.Screens[1]
+                    Lyr.Bricks.Build(screen, upcoming and upcoming.Time or World.Finish, camera)
+                end
                 while World.Pending[1] and ms + LEAD >= World.Pending[1].Words[1].Time do
                     local nextPiece = table.remove(World.Pending, 1)
                     Spawn(nextPiece.Words, nextPiece.End, camera)
                 end
             end
+
+            Lyr.Bricks.Step(camera, ms, Color(false))
 
             local now = os.clock()
             for i = #World.Pieces, 1, -1 do
@@ -7702,11 +7939,9 @@ function Library:CreateSpotifyPlayer()
                     continue
                 end
 
-                if piece.Follow then
-                    piece.Base = piece.Base:Lerp(camera.CFrame:PointToWorldSpace(piece.Offset), 0.08)
-                end
                 local bob = math.sin(now / 0.9 + piece.Phase) * 0.12
-                piece.Part.Position = piece.Base + Vector3.new(0, bob + leaving * leaving * 1.2, 0)
+                piece.Part.Position = camera.CFrame:PointToWorldSpace(
+                    piece.Offset + Vector3.new(0, bob + leaving * leaving * 1.2, 0))
 
                 for _, word in ipairs(piece.Words) do
                     local t = math.clamp((ms + LEAD - word.Time) / ENTRY, 0, 1)
@@ -7728,19 +7963,22 @@ function Library:CreateSpotifyPlayer()
             end
         end
 
-        World.Connection = RunService.RenderStepped:Connect(function()
+        RunService:BindToRenderStep("SpotifyLyrics3D", Enum.RenderPriority.Camera.Value + 1, function()
             local ok, err = pcall(Update)
             if not ok then
                 warn("[Spotify] 3D lyrics error: " .. tostring(err))
                 Spotify:Set3DLyrics(false)
             end
         end)
+        World.Connection = {
+            Disconnect = function() RunService:UnbindFromRenderStep("SpotifyLyrics3D") end,
+        }
 
         if CurrentTrack then LoadLyricsForTrack(CurrentTrack) end
     end
 
     Lyr.Options = { Enabled = false, Size = 1, Distance = 13, Height = -1.8,
-        Mode = "Scattered", Font = "GothamBlack", Color = "White" }
+        Look = "Bricks", Mode = "Centered", Font = "GothamBlack", Color = "White" }
 
     function Lyr.BuildSettings()
         local path = SpotifyFolder .. "/settings.json"
@@ -7813,7 +8051,8 @@ function Library:CreateSpotifyPlayer()
         Row(2, "Size", "Size", { { "Small", 0.7 }, { "Normal", 1 }, { "Large", 1.4 } })
         Row(3, "Distance", "Distance", { { "Near", 9 }, { "Normal", 13 }, { "Far", 20 } })
         Row(4, "Position", "Height", { { "Low", -3.5 }, { "Normal", -1.8 }, { "High", 2.5 } })
-        Row(5, "Style", "Mode", { { "Scattered", "Scattered" }, { "Centered", "Centered" } })
+        Row(0, "Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
+        Row(5, "Text style", "Mode", { { "Scattered", "Scattered" }, { "Centered", "Centered" } })
         Row(6, "Font", "Font", { { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" } })
         Row(7, "Color", "Color", { { "White", "White" }, { "Accent", "Accent" }, { "Rainbow", "Rainbow" } })
 
