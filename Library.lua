@@ -5056,6 +5056,7 @@ end;
 
 Players.PlayerAdded:Connect(OnPlayerChange);
 Players.PlayerRemoving:Connect(OnPlayerChange);
+
 function Library:CreateSpotifyPlayer()
     local Spotify = {}
     local HttpService       = game:GetService("HttpService")
@@ -5075,12 +5076,11 @@ function Library:CreateSpotifyPlayer()
     local CacheFolder   = SpotifyFolder .. "/Cache"
     local TokenPath     = (Library.Directory or "spotifyforRawr") .. "/token.txt"
     local PlaceholderImage = "rbxasset://textures/ui/GuiImagePlaceholder.png"
-    local PollInterval  = 2      -- seconds between polls while playing
-    local IdleInterval  = 5      -- seconds while paused / hidden
+    local PollInterval  = 2
+    local IdleInterval  = 5
 
     local LyricsFolder = SpotifyFolder .. "/Lyrics"
 
-    -- creates every level of a path; never errors
     local function EnsureFolder(path)
         local built
         for part in path:gmatch("[^/\\]+") do
@@ -5204,6 +5204,18 @@ function Library:CreateSpotifyPlayer()
     local Net = { RateUntil = 0, Refreshing = false, Again = false, QueueAt = 0, QueueKey = nil,
                   PlayLockUntil = 0, SeekLockUntil = 0, BrowseGen = 0 }
     local Lyr = { Pool = {}, Painted = 0, ShownFor = nil, LoadingFor = nil }
+    Lyr.PaintedIndex, Lyr.PaintedWord = 0, 0
+    Lyr.AccentHex = string.format("#%02X%02X%02X",
+        math.floor(Library.AccentColor.R * 255 + 0.5),
+        math.floor(Library.AccentColor.G * 255 + 0.5),
+        math.floor(Library.AccentColor.B * 255 + 0.5))
+    Lyr.FontHex = string.format("#%02X%02X%02X",
+        math.floor(Library.FontColor.R * 255 + 0.5),
+        math.floor(Library.FontColor.G * 255 + 0.5),
+        math.floor(Library.FontColor.B * 255 + 0.5))
+    function Lyr.EscapeRich(text)
+        return (tostring(text or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+    end
     local Images = { Memory = {}, Pending = {}, Queue = {}, FailedAt = {}, Active = 0,
                      Bound = setmetatable({}, { __mode = "k" }) }
 
@@ -5319,7 +5331,6 @@ function Library:CreateSpotifyPlayer()
                 if Destroyed then return nil end
                 local data = Download(url)
                 if data then
-                    -- a getcustomasset failure won't fix itself by downloading again
                     return Save(key .. Extension(data), data)
                 end
                 if attempt < 3 then task.wait(0.5 * attempt) end
@@ -5345,7 +5356,6 @@ function Library:CreateSpotifyPlayer()
                     end
                     if asset and waiting and not Destroyed then
                         for label in pairs(waiting) do
-                            -- skip labels that were reused for another picture
                             if Images.Bound[label] == url then
                                 pcall(function() label.Image = asset end)
                             end
@@ -5356,7 +5366,6 @@ function Library:CreateSpotifyPlayer()
             end
         end
 
-        -- shows the placeholder at once and swaps the picture in when ready
         function SetImage(label, url, priority)
             if Destroyed or not label then return end
             Images.Bound[label] = url
@@ -5380,7 +5389,6 @@ function Library:CreateSpotifyPlayer()
             Pump()
         end
 
-        -- Spotify lists images largest first and may return only one
         function PickImage(images, preferred)
             if type(images) ~= "table" then return nil end
             for i = preferred, 1, -1 do
@@ -5756,7 +5764,6 @@ function Library:CreateSpotifyPlayer()
                             offset = { uri = t.Uri },
                             position_ms = 0,
                         })
-                        -- manually queued songs are not part of the context
                         if not played then PlayUri(t.Uri) end
                     else
                         PlayUri(t.Uri)
@@ -5831,7 +5838,7 @@ function Library:CreateSpotifyPlayer()
         Rotation=0,
         ZIndex=3,
     })
-    New("UICorner", { Name="\0", Parent=Items["Cover"], CornerRadius=UDim.new(0.5,0) })
+    New("UICorner", { Name="\0", Parent=Items["Cover"], CornerRadius=UDim.new(0.5, 0) })
 
     Items["Info"] = New("Frame", {
         Name="\0", Parent=Items["PlayerArea"],
@@ -5955,10 +5962,6 @@ function Library:CreateSpotifyPlayer()
     end
     SetVolumeUI(50)
 
-    if Icons["Previous"] then
-        Icons["Previous"].Rotation = 180
-    end
-
     Items["ExpandButton"] = New("ImageButton", {
         Name="\0", Parent=Items["SpotifyPlayer"],
         AnchorPoint=Vector2.new(1,0), Position=UDim2.new(1,-8,0,8),
@@ -6078,7 +6081,6 @@ function Library:CreateSpotifyPlayer()
         end
     end)
 
--- recents tab
     Items["RecentScroll"] = New("ScrollingFrame", {
         Name="\0", Parent=Items["LyricsFrame"],
         Position=UDim2.new(0,8,0,24),
@@ -6163,7 +6165,6 @@ function Library:CreateSpotifyPlayer()
             Tween(Row.Frame, { BackgroundTransparency = 1 }, TweenInfo.new(0.1))
         end)
         Connect(Row.Button.MouseButton1Click, function()
-            -- [TOUCH] releasing a long-press must not also play the track
             if Library.LongPressActive then return end
             if not Row.Frame.Visible or not Row.Track then return end
             PlayUri(Row.Track.Uri)
@@ -6174,7 +6175,6 @@ function Library:CreateSpotifyPlayer()
             local mouse = UserInputService:GetMouseLocation()
             ShowContextMenu(Row.Track, mouse.X, mouse.Y)
         end)
-        -- [TOUCH] long press = right click
         Library:OnLongPress(Row.Button, function()
             if not Row.Frame.Visible or not Row.Track then return end
             local mouse = UserInputService:GetMouseLocation()
@@ -6289,7 +6289,6 @@ function Library:CreateSpotifyPlayer()
                     rest = after
                 end
                 local text = Trim((rest:gsub("<%d+:%d+[%.%d]*>", "")))
-                -- skip empty lines and the credit lines some providers add
                 local credit = text:find("作词") or text:find("作曲") or text:find("编曲") or text:find("制作人")
                 if text ~= "" and not credit then
                     for _, ms in ipairs(stamps) do
@@ -6345,7 +6344,6 @@ function Library:CreateSpotifyPlayer()
             return a ~= "" and b ~= "" and (a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil)
         end
 
-        -- guards against a provider returning a different song
         local function IsMatch(q, title, durationMs)
             local a, b = Simplify(q.Title), Simplify(title)
             local hasNames = a ~= "" and b ~= ""
@@ -6462,7 +6460,6 @@ function Library:CreateSpotifyPlayer()
             return nil, reached
         end
 
-        -- word-by-word providers
         local function WordResult(lines)
             if #lines == 0 then return nil end
             table.sort(lines, function(a, b) return a.Time < b.Time end)
@@ -6500,7 +6497,6 @@ function Library:CreateSpotifyPlayer()
                     end
                     return WordResult(lines), true
                 end
-                -- a mirror that answered is enough, only try the next one if it was down
                 if reached then return nil, true end
             end
             return nil, false
@@ -6527,7 +6523,6 @@ function Library:CreateSpotifyPlayer()
                         local start, body = raw:match("^%[(%d+),%d+%](.*)$")
                         if start then
                             local words, text = {}, ""
-                            -- format: (start,duration,0)word(start,duration,0)word
                             local marked = body .. "(0,0,0)"
                             local position, time = 1, nil
                             while true do
@@ -6554,7 +6549,6 @@ function Library:CreateSpotifyPlayer()
 
         local Providers = { FromLyricsPlus, FromNeteaseWords, FromLrclib, FromNetease, FromKugou, FromLyricsOvh }
 
-        -- returns result, anyProviderAnswered. Synced lyrics beat plain ones.
         function GetLyrics(track, stillWanted)
             if not Request then return nil, false end
             if track.Title == "Unknown track" or track.Artist == "Unknown artist" then return nil, true end
@@ -6607,13 +6601,12 @@ function Library:CreateSpotifyPlayer()
         end
     end
 
-    -- one label per synced line, so only two labels change per highlight
     local function ShowLyricsMessage(text)
         CurrentLyrics = {}
         CurrentLyricsSynced = false
         CurrentHighlightIndex = 0
         for _, line in ipairs(Lyr.Pool) do line.Visible = false end
-        Lyr.Painted = 0
+        Lyr.Painted, Lyr.PaintedIndex, Lyr.PaintedWord = 0, 0, 0
         local scroll, label = Items["LyricsScroll"], Items["LyricsText"]
         if not scroll or not label then return end
         scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -6631,6 +6624,7 @@ function Library:CreateSpotifyPlayer()
         Items["LyricsText"].Visible = false
         CurrentLyrics = lines
         CurrentLyricsSynced = true
+        Lyr.Painted, Lyr.PaintedIndex, Lyr.PaintedWord = 0, 0, 0
         for i, line in ipairs(lines) do
             local label = Lyr.Pool[i]
             if not label then
@@ -6644,10 +6638,40 @@ function Library:CreateSpotifyPlayer()
                 Lyr.Pool[i] = label
             end
             label.LayoutOrder = i
+            label.RichText = false
             label.Text = line.Text
             label.TextColor3 = Library.FontColor
             label.Visible = true
         end
+    end
+
+    function Lyr.PaintLine(index, active, currentMs)
+        local label = Lyr.Pool[index]
+        local line = CurrentLyrics[index]
+        if not label or not line then return 0 end
+        if line.Words and #line.Words > 0 then
+            local wordIndex = 0
+            if active then
+                for wi, w in ipairs(line.Words) do
+                    if w.Time <= currentMs then wordIndex = wi else break end
+                end
+            end
+            local parts = {}
+            for wi, w in ipairs(line.Words) do
+                local color = (active and wi <= wordIndex) and Lyr.AccentHex or Lyr.FontHex
+                local text = Lyr.EscapeRich(w.Text)
+                if active and wi == wordIndex then text = "<b>" .. text .. "</b>" end
+                parts[#parts + 1] = '<font color="' .. color .. '">' .. text .. "</font>"
+            end
+            label.RichText = true
+            label.TextColor3 = Library.FontColor
+            label.Text = table.concat(parts)
+            return wordIndex
+        end
+        label.RichText = false
+        label.TextColor3 = active and Library.AccentColor or Library.FontColor
+        label.Text = line.Text
+        return 0
     end
 
     local function ScrollToActiveLine(index)
@@ -6674,12 +6698,24 @@ function Library:CreateSpotifyPlayer()
                 high = mid - 1
             end
         end
-        if index == CurrentHighlightIndex and not force then return end
-        local previous = Lyr.Pool[Lyr.Painted]
-        if previous then previous.TextColor3 = Library.FontColor end
-        local active = Lyr.Pool[index]
-        if active then active.TextColor3 = Library.AccentColor end
-        Lyr.Painted = index
+        local line = CurrentLyrics[index]
+        local wordIndex = 0
+        if line and line.Words then
+            for wi, w in ipairs(line.Words) do
+                if w.Time <= currentMs then wordIndex = wi else break end
+            end
+        end
+        if not force and index == Lyr.PaintedIndex and wordIndex == Lyr.PaintedWord then return end
+        if Lyr.PaintedIndex ~= index then
+            local old = CurrentLyrics[Lyr.PaintedIndex]
+            local oldLabel = Lyr.Pool[Lyr.PaintedIndex]
+            if oldLabel and old then
+                if old.Words then Lyr.PaintLine(Lyr.PaintedIndex, false, currentMs)
+                else oldLabel.TextColor3 = Library.FontColor end
+            end
+        end
+        Lyr.PaintLine(index, true, currentMs)
+        Lyr.Painted, Lyr.PaintedIndex, Lyr.PaintedWord = index, index, wordIndex
         CurrentHighlightIndex = index
         ScrollToActiveLine(index)
     end
@@ -6748,7 +6784,6 @@ function Library:CreateSpotifyPlayer()
         end)
     end
 
-    -- run on every track change so an old request never blocks a new one
     local function ResetLyrics()
         LyricsRequestId = LyricsRequestId + 1
         Lyr.ShownFor, Lyr.LoadingFor, CurrentLyricsLoading = nil, nil, false
@@ -6883,7 +6918,6 @@ function Library:CreateSpotifyPlayer()
         return RefreshAccessToken()
     end
 
-    -- returns data (or true for empty replies), statusCode
     function MakeRequest(url, method, retryOnAuth, body)
         if Destroyed or not Request then return nil, 0 end
         if os.clock() < Net.RateUntil then return nil, 429 end
@@ -6891,7 +6925,6 @@ function Library:CreateSpotifyPlayer()
         method = method or "GET"
         local reqBody = body
         if type(body) == "table" then
-            -- an empty Lua table encodes as "[]", which is not a JSON object
             if next(body) == nil then
                 reqBody = "{}"
             else
@@ -6931,7 +6964,6 @@ function Library:CreateSpotifyPlayer()
         album = album or t.album or {}
         local artists = {}
         for _, a in ipairs(t.artists or {}) do table.insert(artists, a.name) end
-        -- podcast episodes carry their art on the item or the show
         local images = album.images or t.images or (t.show and t.show.images)
         return {
             Title = t.name or "Unknown track",
@@ -6945,13 +6977,11 @@ function Library:CreateSpotifyPlayer()
         }
     end
 
-    -- returns track, state ("ok" | "none" | "error"), statusCode
     local function GetCurrentTrack()
         local d, status = MakeRequest("me/player?additional_types=track,episode")
         if d == true then return nil, "none", status end
         if type(d) ~= "table" then return nil, "error", status end
         if type(d.item) ~= "table" then
-            -- adverts and track changes can briefly report no item
             return nil, d.is_playing == true and "error" or "none", status
         end
         local track = ToTrack(d.item, nil, 2)
@@ -6967,7 +6997,6 @@ function Library:CreateSpotifyPlayer()
         return track, "ok", status
     end
 
-    -- returns nil on failure so the old queue stays on screen
     local function GetQueue()
         local d = MakeRequest("me/player/queue")
         if type(d) ~= "table" or type(d.queue) ~= "table" then return nil end
@@ -7277,7 +7306,7 @@ function Library:CreateSpotifyPlayer()
             end
         end
     end
-    
+
     local function RunSearch(query)
         local trimmed = (query or ""):gsub("^%s*(.-)%s*$", "%1")
         SearchAlbumBrowse = nil
@@ -7400,11 +7429,9 @@ function Library:CreateSpotifyPlayer()
         ProfileLoading = false
     end
 
-    -- 3D brick letters. Everything lives in this one table to save local registers.
     Lyr.Bricks = { Pool = {}, Glyphs = {}, Current = nil, Old = {} }
 
     do
-        -- 5x5 pixel font, one number (0-31) per row, top to bottom
         local source = "A:14,17,31,17,17 B:30,17,30,17,30 C:15,16,16,16,15 D:30,17,17,17,30 E:31,16,30,16,31 "
             .. "F:31,16,30,16,16 G:15,16,19,17,15 H:17,17,31,17,17 I:31,4,4,4,31 J:7,2,2,18,12 K:17,18,28,18,17 "
             .. "L:16,16,16,16,31 M:17,27,21,17,17 N:17,25,21,19,17 O:14,17,17,17,14 P:30,17,30,16,16 "
@@ -7420,7 +7447,6 @@ function Library:CreateSpotifyPlayer()
         end
     end
 
-    -- uppercase text the font can draw, or nil when it has other alphabets
     function Lyr.Bricks.Clean(text)
         text = text:gsub("\226\128[\152\153]", "'"):gsub("\226\128[\147\148]", "-"):gsub("\226\128\166", "...")
         if text:find("[\128-\255]") then return nil end
@@ -7453,7 +7479,6 @@ function Library:CreateSpotifyPlayer()
             table.insert(Lyr.Bricks.Old, group)
             Lyr.Bricks.Current = nil
         end
-        -- never keep more than one fading group around
         while #Lyr.Bricks.Old > 1 do
             Lyr.Bricks.Free(table.remove(Lyr.Bricks.Old, 1))
         end
@@ -7467,7 +7492,6 @@ function Library:CreateSpotifyPlayer()
         Lyr.Bricks.Pool = {}
     end
 
-    -- splits a line into screens of at most two rows
     function Lyr.Bricks.Plan(words)
         local screens, rows, row = {}, {}, { Length = 0 }
         local function PushRow()
@@ -7493,21 +7517,45 @@ function Library:CreateSpotifyPlayer()
         return screens
     end
 
+    Lyr.Ground = { At = 0, Pos = nil, Y = nil }
+
+    function Lyr.WorldBase(camera)
+        local player = Players.LocalPlayer
+        local root = player and player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        local origin = root and root.Position or camera.CFrame.Position
+        local look = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
+        if look.Magnitude < 1e-3 then look = Vector3.new(0, 0, -1) end
+        look = look.Unit
+        local pos = origin + look * Lyr.Options.Distance
+
+        local now = os.clock()
+        local g = Lyr.Ground
+        if not g.Pos or (pos - g.Pos).Magnitude > 4 or now - g.At > 0.5 then
+            g.At, g.Pos = now, pos
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances = { camera, player and player.Character }
+            local hit = workspace:Raycast(pos + Vector3.new(0, 50, 0), Vector3.new(0, -120, 0), params)
+            g.Y = hit and hit.Position.Y or (origin.Y - 3)
+        end
+        pos = Vector3.new(pos.X, g.Y or pos.Y, pos.Z)
+        return CFrame.lookAt(pos, pos + look)
+    end
+
     function Lyr.Bricks.Build(screen, finish, camera)
         Lyr.Bricks.Retire()
 
         local options = Lyr.Options
         local depth = options.Distance
-        local unit = 0.17 * options.Size * depth / 13
+        local unit = 0.22 * options.Size * depth / 13
         local widest = 1
         for _, row in ipairs(screen.Rows) do widest = math.max(widest, row.Length * 6) end
 
-        -- shrink long words so they stay on screen
         local view = math.tan(math.rad(camera.FieldOfView) / 2) * depth * 2
             * camera.ViewportSize.X / math.max(camera.ViewportSize.Y, 1)
         unit = math.min(unit, view * 0.6 / widest)
 
-        local group = { Bricks = {}, Parts = {}, Frames = {}, End = finish, Depth = depth }
+        local group = { Bricks = {}, Parts = {}, Frames = {}, End = finish, Depth = depth, Unit = unit }
 
         for rowIndex, row in ipairs(screen.Rows) do
             local x = -(row.Length * 6 - 1) * unit / 2
@@ -7520,20 +7568,18 @@ function Library:CreateSpotifyPlayer()
                         local column = 0
                         while column < 5 do
                             if bit32.btest(glyph[line], bit32.rshift(16, column)) then
-                                -- merge neighbouring pixels into one longer brick (fewer parts)
                                 local length = 1
                                 while column + length < 5 and bit32.btest(glyph[line], bit32.rshift(16, column + length)) do
                                     length += 1
                                 end
                                 local part = Lyr.Bricks.Take()
                                 part.Size = Vector3.new(unit * length * 0.96, unit * 0.92, unit * 1.8)
-                                part.Parent = camera
+                                part.Parent = workspace
                                 count += 1
                                 table.insert(group.Bricks, {
                                     Part = part,
                                     X = x + (column + length / 2) * unit,
                                     Y = y + (5 - line) * unit,
-                                    -- bottom rows are laid first
                                     Time = word.Time + (5 - line) * 35 + count * 3,
                                     Shade = 1 - (line - 1) * 0.07,
                                 })
@@ -7550,27 +7596,13 @@ function Library:CreateSpotifyPlayer()
             end
         end
 
-        -- pull closer once if a wall is in the way
-        local origin = camera.CFrame.Position
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { camera, Players.LocalPlayer.Character }
-        local hit = workspace:Raycast(origin, camera.CFrame.LookVector * depth, params)
-        group.Pull = hit and math.clamp((hit.Distance - 1) / depth, 0.35, 1) or 1
-
         Lyr.Bricks.Current = group
     end
 
-    -- locked to the camera, so there is no trailing
-    function Lyr.Bricks.Move(group, camera, ms, color)
+    function Lyr.Bricks.Move(group, base, ms, color)
         local leaving = group.Retired and math.clamp((os.clock() - group.Retired) / 0.22, 0, 1) or 0
         if leaving >= 1 then return false end
-
-        local tangent = math.tan(math.rad(camera.FieldOfView) / 2)
-        local drop = (-0.42 + (Lyr.Options.Height + 1.8) / 10) * tangent * group.Depth
-        local base = camera.CFrame * CFrame.new(0, drop * group.Pull, -group.Depth * group.Pull)
-        local pull = group.Pull
-
+        local unit = group.Unit or 0.22
         for i, brick in ipairs(group.Bricks) do
             local t = math.clamp((ms + 150 - brick.Time) / 220, 0, 1)
             local eased = 1 - (1 - t) ^ 3
@@ -7585,37 +7617,33 @@ function Library:CreateSpotifyPlayer()
                 brick.Color = color
                 part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
             end
-            if brick.Pull ~= pull then
-                brick.Pull = pull
-                brick.Size = brick.Size or part.Size
-                part.Size = brick.Size * pull
-            end
 
-            local fall = (1 - eased) * 1.6 - leaving * leaving * 1.5
-            group.Frames[i] = base * CFrame.new(brick.X * pull, (brick.Y + fall) * pull, 0)
+            local fall = ((1 - eased) * 9 - leaving * leaving * 10) * unit
+            group.Frames[i] = base * CFrame.new(brick.X, brick.Y + fall + unit * 0.5, 0)
         end
 
         workspace:BulkMoveTo(group.Parts, group.Frames, Enum.BulkMoveMode.FireCFrameChanged)
         return true
     end
 
-    function Lyr.Bricks.Step(camera, ms, color)
+    function Lyr.Bricks.Step(camera, ms, color, base)
+        base = base or Lyr.WorldBase(camera)
         local current = Lyr.Bricks.Current
         if current then
             if ms > current.End + 500 then
                 Lyr.Bricks.Retire()
             else
-                Lyr.Bricks.Move(current, camera, ms, color)
+                Lyr.Bricks.Move(current, base, ms, color)
             end
         end
         for i = #Lyr.Bricks.Old, 1, -1 do
-            if not Lyr.Bricks.Move(Lyr.Bricks.Old[i], camera, ms, color) then
+            if not Lyr.Bricks.Move(Lyr.Bricks.Old[i], base, ms, color) then
                 Lyr.Bricks.Free(table.remove(Lyr.Bricks.Old, i))
             end
         end
     end
 
-    -- 3D lyrics: locked in front of the camera, brick letters or floating text
+    -- 3D lyrics: world-anchored brick letters or floating text
     function Spotify:Set3DLyrics(enabled)
         local World = Lyr.World
         if not Destroyed and Lyr.RefreshToggle then
@@ -7644,7 +7672,6 @@ function Library:CreateSpotifyPlayer()
             return 1 - (1 - t) ^ 3
         end
 
-        -- merges syllables into words and estimates timing when the source has none
         local function SplitWords(line, finish)
             local words = {}
             if line.Words then
@@ -7687,28 +7714,14 @@ function Library:CreateSpotifyPlayer()
             return emphasis and Library.AccentColor or Library.FontColor
         end
 
-        local function PlaceFor(camera)
-            local options = Lyr.Options
-            local depth = options.Distance
-            local nx, ny = 0, -0.28
-            if options.Mode == "Scattered" then
-                World.Slot = (World.Slot + math.random(1, #Slots - 1) - 1) % #Slots + 1
-                local slot = Slots[World.Slot]
-                nx = slot[1] + (math.random() - 0.5) * 0.04
-                ny = slot[2] + (math.random() - 0.5) * 0.04
-                depth += (math.random() - 0.5)
-            end
-            local tangent = math.tan(math.rad(camera.FieldOfView) / 2)
-            local aspect = camera.ViewportSize.X / math.max(camera.ViewportSize.Y, 1)
-            local offset = Vector3.new(nx * tangent * aspect * depth, ny * tangent * depth + (options.Height + 1.8), -depth)
-            return offset, depth, tangent * aspect * depth * 2
-        end
-
-        local function Spawn(words, lineEnd, camera)
+        local function Spawn(words, lineEnd, camera, base)
             if #words == 0 then return end
+            base = base or Lyr.WorldBase(camera)
             local options = Lyr.Options
             local font = Enum.Font[options.Font] or Enum.Font.GothamBlack
-            local offset, depth, viewWidth = PlaceFor(camera)
+            local depth = options.Distance
+            local viewWidth = math.tan(math.rad(camera.FieldOfView) / 2) * depth * 2
+                * camera.ViewportSize.X / math.max(camera.ViewportSize.Y, 1)
             local unit = 1.25 * options.Size * depth / 13
 
             local emphasis, longest = nil, 4
@@ -7716,7 +7729,6 @@ function Library:CreateSpotifyPlayer()
                 if #word.Text > longest then emphasis, longest = i, #word.Text end
             end
 
-            -- lay the words out in rows
             local rows, row = {}, { Width = 0, Height = 0 }
             for i, word in ipairs(words) do
                 local height = unit * (i == emphasis and 1.55 or 1)
@@ -7740,28 +7752,29 @@ function Library:CreateSpotifyPlayer()
             end
             local totalW, totalH = width + unit * 2, height + unit * 2
             local fit = math.min(1, viewWidth * 0.5 / totalW)
+            local worldW, worldH = totalW * fit, totalH * fit
+
+            local nx, ny = 0, 0
+            if options.Mode == "Scattered" then
+                World.Slot = (World.Slot + math.random(1, #Slots - 1) - 1) % #Slots + 1
+                local slot = Slots[World.Slot]
+                nx = slot[1] + (math.random() - 0.5) * 0.04
+                ny = slot[2] + (math.random() - 0.5) * 0.04
+            end
+
+            local position = base.Position
+                + base.RightVector * (nx * worldW * 2)
+                + Vector3.new(0, worldH * 0.5 + math.max(ny, -0.1) * worldH, 0)
 
             local part = Instance.new("Part")
             part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
             part.CastShadow, part.Transparency = false, 1
             part.Size = Vector3.new(0.1, 0.1, 0.1)
-
-            local position = camera.CFrame:PointToWorldSpace(offset)
-            local params = RaycastParams.new()
-            params.FilterType = Enum.RaycastFilterType.Exclude
-            params.FilterDescendantsInstances = { camera, Players.LocalPlayer.Character }
-            local hit = workspace:Raycast(camera.CFrame.Position, position - camera.CFrame.Position, params)
-            if hit and hit.Distance > 5 then
-                local origin = camera.CFrame.Position
-                local ratio = (hit.Distance - 1) / (position - origin).Magnitude
-                position = origin:Lerp(position, ratio)
-                fit *= ratio
-            end
             part.Position = position
 
             local gui = Instance.new("BillboardGui")
-            gui.Size = UDim2.fromScale(totalW * fit, totalH * fit)
-            gui.AlwaysOnTop = true
+            gui.Size = UDim2.fromScale(worldW, worldH)
+            gui.AlwaysOnTop = false
             gui.LightInfluence = 0
             gui.ClipsDescendants = false
             gui.Adornee = part
@@ -7769,7 +7782,7 @@ function Library:CreateSpotifyPlayer()
 
             local piece = {
                 Part = part, Words = {}, End = lineEnd, Retired = nil, Born = os.clock(),
-                Offset = camera.CFrame:PointToObjectSpace(position), Phase = math.random() * math.pi * 2,
+                Local = base:PointToObjectSpace(position), Phase = math.random() * math.pi * 2,
             }
 
             local y = unit
@@ -7802,9 +7815,8 @@ function Library:CreateSpotifyPlayer()
                 y += r.Height * 0.95
             end
 
-            part.Parent = camera
+            part.Parent = workspace
 
-            -- keep at most two pieces on screen
             local live = 0
             for i = #World.Pieces, 1, -1 do
                 local old = World.Pieces[i]
@@ -7825,7 +7837,6 @@ function Library:CreateSpotifyPlayer()
             end
         end
 
-        -- returns the timed lines, or a status message
         local function Lines()
             if not CurrentTrack then return nil, "No song playing" end
             if CurrentLyricsSynced then return CurrentLyrics end
@@ -7852,6 +7863,7 @@ function Library:CreateSpotifyPlayer()
         local function Update()
             local camera = workspace.CurrentCamera
             if not camera then return end
+            local base = Lyr.WorldBase(camera)
 
             local ms = 0
             if CurrentTrack then
@@ -7875,7 +7887,16 @@ function Library:CreateSpotifyPlayer()
                     World.Key = status
                     local words = {}
                     for text in status:gmatch("%S+") do table.insert(words, { Text = text, Time = ms }) end
-                    Spawn(words, ms + 2500, camera)
+                    if Lyr.Options.Look == "Bricks" then
+                        local screens = Lyr.Bricks.Plan(words)
+                        if screens and screens[1] then
+                            Lyr.Bricks.Build(screens[1], ms + 2500, camera)
+                        else
+                            Spawn(words, ms + 2500, camera, base)
+                        end
+                    else
+                        Spawn(words, ms + 2500, camera, base)
+                    end
                 end
             else
                 local index
@@ -7894,7 +7915,6 @@ function Library:CreateSpotifyPlayer()
                         World.Screens = Lyr.Bricks.Plan(words)
                     end
                     if World.Screens then
-                        -- brick letters replace any floating text
                         for _, piece in ipairs(World.Pieces) do
                             piece.Retired = piece.Retired or os.clock()
                         end
@@ -7918,16 +7938,15 @@ function Library:CreateSpotifyPlayer()
                 end
                 while World.Pending[1] and ms + LEAD >= World.Pending[1].Words[1].Time do
                     local nextPiece = table.remove(World.Pending, 1)
-                    Spawn(nextPiece.Words, nextPiece.End, camera)
+                    Spawn(nextPiece.Words, nextPiece.End, camera, base)
                 end
             end
 
-            Lyr.Bricks.Step(camera, ms, Color(false))
+            Lyr.Bricks.Step(camera, ms, Color(false), base)
 
             local now = os.clock()
             for i = #World.Pieces, 1, -1 do
                 local piece = World.Pieces[i]
-                -- a long instrumental gap clears the last line
                 if not piece.Retired and not status and (ms > piece.End + HOLD or now - piece.Born > 8) then
                     piece.Retired = now
                 end
@@ -7940,15 +7959,13 @@ function Library:CreateSpotifyPlayer()
                 end
 
                 local bob = math.sin(now / 0.9 + piece.Phase) * 0.12
-                piece.Part.Position = camera.CFrame:PointToWorldSpace(
-                    piece.Offset + Vector3.new(0, bob + leaving * leaving * 1.2, 0))
+                piece.Part.Position = base * piece.Local + Vector3.new(0, bob + leaving * leaving * 1.2, 0)
 
                 for _, word in ipairs(piece.Words) do
                     local t = math.clamp((ms + LEAD - word.Time) / ENTRY, 0, 1)
                     if status then t = math.clamp((now - piece.Born) * 1000 / ENTRY, 0, 1) end
                     local eased = EaseOut(t)
                     local alpha = eased * (1 - leaving)
-                    -- slight overshoot so each word pops
                     local scale = 0.55 + 0.45 * eased + math.sin(t * math.pi) * 0.12
                     local cy = word.CY + (1 - eased) * word.H * 0.6
                     local size = UDim2.fromScale(word.W * scale, word.H * scale)
@@ -8009,26 +8026,68 @@ function Library:CreateSpotifyPlayer()
             Visible=false, ZIndex=2,
         })
         New("UIListLayout", { Name="\0", Parent=Items["SettingsScroll"],
-            SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,5) })
+            SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,4) })
+        New("UIPadding", { Name="\0", Parent=Items["SettingsScroll"],
+            PaddingTop=UDim.new(0,2), PaddingBottom=UDim.new(0,8) })
+
+        local function Header(order, text)
+            New("TextLabel", {
+                Name="\0", Font=Library.Font, TextSize=12,
+                Parent=Items["SettingsScroll"], LayoutOrder=order,
+                Size=UDim2.new(1,0,0,16), TextColor3=ThemeInactiveText,
+                Text=text, BackgroundTransparency=1,
+                TextXAlignment=Enum.TextXAlignment.Left,
+                BorderSizePixel=0, ZIndex=3,
+            })
+        end
 
         local function Row(order, label, key, choices)
-            local button = New("TextButton", {
+            local frame = New("Frame", {
+                Name="\0", Parent=Items["SettingsScroll"], LayoutOrder=order,
+                Size=UDim2.new(1,0,0,26), BackgroundColor3=Library.BackgroundColor,
+                BorderSizePixel=0, ZIndex=3,
+            }, { BackgroundColor3='BackgroundColor' })
+            New("UIStroke", { Name="\0", Parent=frame,
+                ApplyStrokeMode=Enum.ApplyStrokeMode.Border, LineJoinMode=Enum.LineJoinMode.Miter,
+                Color=Library.OutlineColor, Thickness=1, BorderOffset=UDim.new(0,1) }, { Color='OutlineColor' })
+            New("UICorner", { Name="\0", Parent=frame, CornerRadius=UDim.new(0,3) })
+
+            New("TextLabel", {
                 Name="\0", Font=Library.Font, TextSize=14,
-                Parent=Items["SettingsScroll"], LayoutOrder=order,
-                Size=UDim2.new(1,0,0,22), AutoButtonColor=false,
-                BackgroundColor3=Library.BackgroundColor, BorderColor3=Library.OutlineColor,
-                TextColor3=Library.FontColor, Text="", ZIndex=3,
-            }, { BackgroundColor3='BackgroundColor'; BorderColor3='OutlineColor'; TextColor3='FontColor' })
+                Parent=frame, TextColor3=Library.FontColor, Text=label,
+                BackgroundTransparency=1, BorderSizePixel=0,
+                Position=UDim2.new(0,8,0,0), Size=UDim2.new(0.5,-8,1,0),
+                TextXAlignment=Enum.TextXAlignment.Left, ZIndex=4,
+            }, { TextColor3='FontColor' })
+
+            local valueLabel = New("TextLabel", {
+                Name="\0", Font=Library.Font, TextSize=14,
+                Parent=frame, TextColor3=Library.AccentColor, Text="",
+                BackgroundTransparency=1, BorderSizePixel=0,
+                Position=UDim2.new(0.5,0,0,0), Size=UDim2.new(0.5,-8,1,0),
+                TextXAlignment=Enum.TextXAlignment.Right, ZIndex=4,
+            }, { TextColor3='AccentColor' })
+
+            local button = New("TextButton", {
+                Name="\0", Parent=frame, Size=UDim2.new(1,0,1,0),
+                BackgroundTransparency=1, BorderSizePixel=0, Text="", ZIndex=5,
+            })
 
             local function Show()
                 local name = tostring(Lyr.Options[key])
                 for _, choice in ipairs(choices) do
                     if choice[2] == Lyr.Options[key] then name = choice[1] end
                 end
-                button.Text = label .. ": " .. name
+                valueLabel.Text = name
             end
             Show()
 
+            Connect(button.MouseEnter, function()
+                Tween(frame, { BackgroundTransparency = 0.85, BackgroundColor3 = Library.AccentColor }, TweenInfo.new(0.1))
+            end)
+            Connect(button.MouseLeave, function()
+                Tween(frame, { BackgroundTransparency = 0, BackgroundColor3 = Library.BackgroundColor }, TweenInfo.new(0.1))
+            end)
             Connect(button.MouseButton1Click, function()
                 local index = 0
                 for i, choice in ipairs(choices) do
@@ -8047,17 +8106,18 @@ function Library:CreateSpotifyPlayer()
             return Show
         end
 
-        Lyr.RefreshToggle = Row(1, "3D lyrics", "Enabled", { { "Off", false }, { "On", true } })
-        Row(2, "Size", "Size", { { "Small", 0.7 }, { "Normal", 1 }, { "Large", 1.4 } })
-        Row(3, "Distance", "Distance", { { "Near", 9 }, { "Normal", 13 }, { "Far", 20 } })
-        Row(4, "Position", "Height", { { "Low", -3.5 }, { "Normal", -1.8 }, { "High", 2.5 } })
-        Row(0, "Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
-        Row(5, "Text style", "Mode", { { "Scattered", "Scattered" }, { "Centered", "Centered" } })
-        Row(6, "Font", "Font", { { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" } })
-        Row(7, "Color", "Color", { { "White", "White" }, { "Accent", "Accent" }, { "Rainbow", "Rainbow" } })
+        Header(0, "3D LYRICS")
+        Lyr.RefreshToggle = Row(1, "Enabled", "Enabled", { { "Off", false }, { "On", true } })
+        Header(2, "APPEARANCE")
+        Row(3, "Style", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
+        Row(4, "Layout", "Mode", { { "Centered", "Centered" }, { "Scattered", "Scattered" } })
+        Row(5, "Font", "Font", { { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" } })
+        Row(6, "Color", "Color", { { "White", "White" }, { "Accent", "Accent" }, { "Rainbow", "Rainbow" } })
+        Header(7, "PLACEMENT")
+        Row(8, "Size", "Size", { { "Small", 0.7 }, { "Normal", 1 }, { "Large", 1.4 } })
+        Row(9, "Distance", "Distance", { { "Near", 9 }, { "Normal", 13 }, { "Far", 20 } })
 
         Connect(Items["SettingsTab"].MouseButton1Click, function() SetSidebarTab("settings") end)
-
         if Lyr.Options.Enabled then Spotify:Set3DLyrics(true) end
     end
 
@@ -8105,389 +8165,252 @@ function Library:CreateSpotifyPlayer()
             return false
         end
         if not EnsureAccessToken() then
-            if not CurrentTrack then SetDisplay(nil, "Could not refresh Spotify token") end
+            SetDisplay(nil, "Could not refresh Spotify token")
             return false
         end
 
-        local track, state, status = GetCurrentTrack()
-        if Destroyed then return false end
-
-        if state == "error" then
-            -- keep what is on screen through hiccups and rate limits
-            if status == 401 then
-                SetDisplay(nil, "Invalid token in " .. TokenPath)
-            elseif not CurrentTrack then
-                Items["Album"].Text = status == 429 and "Rate limited, retrying soon" or "Waiting for Spotify"
-            end
-            return false
-        end
-
-        if track then
-            -- don't let a stale reply undo a click that was just made
-            if os.clock() < Net.PlayLockUntil then track.IsPlaying = LastKnownPlaying end
-            if os.clock() < Net.SeekLockUntil and CurrentTrack and CurrentTrack.TrackId == track.TrackId then
-                track.Progress, track.UpdatedAt = CurrentTrack.Progress, CurrentTrack.UpdatedAt
-            end
-        end
-        SetDisplay(track, "Nothing is currently playing")
-        if not track then return false end
-
-        -- the queue is only fetched when visible and possibly changed
-        if IsExpanded and SidebarTab == "queue" then
-            local key = track.TrackId .. tostring(track.Shuffle)
-            if key ~= Net.QueueKey or os.clock() - Net.QueueAt > 8 then
+        local data, state, status = GetCurrentTrack()
+        if state == "ok" then
+            SetDisplay(data)
+            if IsExpanded and data and (os.clock() > Net.QueueAt) then
+                Net.QueueAt = os.clock() + (data.IsPlaying and 2 or 5)
                 local queue = GetQueue()
-                if queue and not Destroyed then
-                    Net.QueueKey, Net.QueueAt = key, os.clock()
-                    SetQueueDisplay(track, queue, "No upcoming tracks.")
-                end
+                if queue then SetQueueDisplay(data, queue) end
+            end
+        elseif state == "none" then
+            SetDisplay(nil)
+        else
+            if status == 401 or status == 403 then
+                SetDisplay(nil, "Spotify token expired. Click Setup or re-add token.txt")
+            else
+                SetDisplay(nil, "Spotify is unreachable (status " .. tostring(status) .. ")")
             end
         end
         return true
     end
 
-    -- one refresh at a time; extra calls schedule a single follow-up
+    local function Poll()
+        if Destroyed then return end
+        local interval = PollInterval
+        if not IsVisible or not CurrentTrack or not CurrentTrack.IsPlaying then
+            interval = IdleInterval
+        end
+        task.delay(interval, Poll)
+        if Destroyed then return end
+        Spotify:Refresh()
+    end
+
     function Spotify:Refresh()
-        if Destroyed then return false end
-        if Net.Refreshing then
-            Net.Again = true
-            return CurrentTrack ~= nil
+        if Destroyed or not Items["SpotifyPlayer"] or not Items["SpotifyPlayer"].Parent then return end
+        local wasExpanded = IsExpanded
+        DoRefresh()
+        if IsExpanded ~= wasExpanded and IsExpanded then
+            SetExpanded(true, true)
         end
-        Net.Refreshing = true
-        local ok, result = pcall(DoRefresh)
-        Net.Refreshing = false
-        if not ok and not Destroyed then warn("[Spotify] refresh error: " .. tostring(result)) end
-        if Net.Again then
-            Net.Again = false
-            RefreshSoon()
+        if CurrentTrack and CurrentTrack.IsPlaying and not Seeking then
+            local elapsed = (tick() - (CurrentTrack.UpdatedAt or tick())) * 1000
+            local display = CurrentTrack.Progress + elapsed
+            if display > CurrentTrack.Duration then display = CurrentTrack.Duration end
+            SetProgress(display, CurrentTrack.Duration, true)
+            if CurrentLyricsSynced then
+                UpdateLyricsHighlight(display, false)
+            end
         end
-        return ok and result or false
     end
 
-    for i, btn in ResultButtons do
-        Connect(btn.Button.MouseButton1Click, function()
-            -- [TOUCH] releasing a long-press must not also trigger the click
-            if Library.LongPressActive then return end
-            local r = SearchResults[i]
-            if not r then return end
-            if r.IsBack then
-                SearchAlbumBrowse = nil
-                SearchResults = SearchTrackResults
-                UpdateResults()
-                return
-            end
-            if r.IsAlbumTrack then
-                PlayUri(r.Uri)
-                RefreshSoon()
-                return
-            end
-            Net.BrowseGen += 1
-            local browse = Net.BrowseGen
-            if r.IsArtist then
-                local tracks = {}
-                for page = 0, 2 do
-                    local chunk = SearchTracks('artist:"' .. r.Title .. '"', page * SearchPageSize)
-                    if Destroyed or browse ~= Net.BrowseGen then return end
-                    for _, tr in ipairs(chunk) do table.insert(tracks, tr) end
-                    if #chunk < SearchPageSize then break end
-                end
-                if #tracks == 0 then return end
-                for _, tr in ipairs(tracks) do tr.IsAlbumTrack = true end
-                table.insert(tracks, 1, {
-                    Title = "< Back",
-                    Album = r.Title,
-                    Cover = r.Cover,
-                    IsBack = true,
-                })
-                SearchResults = tracks
-                Items["SearchResults"].CanvasPosition = Vector2.new()
-                UpdateResults()
-                return
-            end
-            SearchAlbumBrowse = r.AlbumId
-            local albumTracks = GetAlbumTracks(r.AlbumId)
-            if Destroyed or browse ~= Net.BrowseGen then return end
-            SearchResults = albumTracks
-            if #SearchResults > 0 then
-                table.insert(SearchResults, 1, {
-                    Title = "< Back",
-                    Album = r.Album or "Back to results",
-                    Cover = r.Cover,
-                    IsBack = true,
-                })
-            end
-            Items["SearchResults"].CanvasPosition = Vector2.new()
-            UpdateResults()
-        end)
-
-        Connect(btn.Button.MouseButton2Click, function()
-            local r = SearchResults[i]
-            if not r then return end
-            if r.IsBack then return end
-            local mouse = UserInputService:GetMouseLocation()
-            ShowContextMenu(r, mouse.X, mouse.Y)
-        end)
-
-        -- [TOUCH] long press = right click
-        Library:OnLongPress(btn.Button, function()
-            local r = SearchResults[i]
-            if not r or r.IsBack then return end
-            local mouse = UserInputService:GetMouseLocation()
-            ShowContextMenu(r, mouse.X, mouse.Y)
-        end)
-    end
-
-    Connect(Items["SearchInput"].FocusLost, function(enter)
-        if enter then
-            SearchRequestId = SearchRequestId + 1
-            RunSearch(Items["SearchInput"].Text)
+    Connect(Items["PlayPause"].MouseButton1Click, function()
+        if CurrentTrack and CurrentTrack.IsPlaying then
+            Pause()
+        else
+            Resume()
         end
+        task.wait(0.4)
+        RefreshSoon()
     end)
-    Connect(Items["SearchInput"]:GetPropertyChangedSignal("Text"), function()
-        QueueSearch(Items["SearchInput"].Text)
+    Connect(Items["Skip"].MouseButton1Click, function()
+        Next()
+        task.wait(0.4)
+        RefreshSoon()
+    end)
+    Connect(Items["Previous"].MouseButton1Click, function()
+        Previous()
+        task.wait(0.4)
+        RefreshSoon()
+    end)
+    Connect(Items["Shuffle"].MouseButton1Click, function()
+        Shuffle(not (CurrentTrack and CurrentTrack.Shuffle))
+        task.wait(0.4)
+        RefreshSoon()
+    end)
+    Connect(Items["Repeat"].MouseButton1Click, function()
+        local nextState = not (CurrentTrack and CurrentTrack.RepeatState and CurrentTrack.RepeatState ~= "off")
+        Repeat(nextState)
+        task.wait(0.4)
+        RefreshSoon()
     end)
 
-    Connect(Items["SearchResults"]:GetPropertyChangedSignal("CanvasPosition"), function()
-        local sf = Items["SearchResults"]
-        if sf.CanvasPosition.Y + sf.AbsoluteWindowSize.Y >= sf.AbsoluteCanvasSize.Y - 40 then
-            LoadMoreResults()
+    Connect(Items["ProgressHitbox"].MouseButton1Click, function()
+        SetSeekingFromInput(UserInputService:GetMouseLocation())
+        if CurrentTrack then Seek(CurrentTrack.Progress) end
+        RefreshSoon()
+    end)
+    Connect(Items["ProgressHitbox"].MouseButton1Down, function() Seeking = true end)
+    Connect(Items["ProgressHitbox"].MouseButton1Up, function()
+        if Seeking and CurrentTrack then
+            Seek(CurrentTrack.Progress)
         end
+        Seeking = false
+        RefreshSoon()
+    end)
+    Connect(UserInputService.InputChanged, function(input)
+        if not Seeking then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        SetSeekingFromInput(input)
     end)
 
-    local FilterOrder  = { "track", "artist" }
-    local FilterLabels = { track = "Tracks", artist = "Artists" }
-    Connect(Items["FilterButton"].MouseButton1Click, function()
-        local idx = table.find(FilterOrder, SearchFilter) or 1
-        SearchFilter = FilterOrder[idx % #FilterOrder + 1]
-        Items["FilterButton"].Text = FilterLabels[SearchFilter]
-        SearchRequestId = SearchRequestId + 1
-        RunSearch(Items["SearchInput"].Text)
+    Connect(Items["VolumeHitbox"].MouseButton1Down, function()
+        VolumeDragging = true
     end)
-
-    Connect(Items["QueueTab"].MouseButton1Click, function()
-        SetSidebarTab("queue")
+    Connect(Items["VolumeHitbox"].MouseButton1Up, function()
+        VolumeDragging = false
+        if Volume ~= LastVolumeSent then
+            LastVolumeSent = Volume
+            SendVolume(Volume)
+        end
+        RefreshSoon()
     end)
-
-    Connect(Items["RecentTab"].MouseButton1Click, function()
-        SetSidebarTab("recent")
+    Connect(UserInputService.InputChanged, function(input)
+        if not VolumeDragging then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local bar = Items["VolumeBar"]
+        local y = input.Position and input.Position.Y or UserInputService:GetMouseLocation().Y
+        local alpha = 1 - math.clamp((y - bar.AbsolutePosition.Y) / math.max(bar.AbsoluteSize.Y, 1), 0, 1)
+        SetVolumeUI(math.floor(alpha * 100 + 0.5))
     end)
-
-    Connect(Items["LyricsTab"].MouseButton1Click, function()
-        SetSidebarTab("lyrics")
+    Connect(Items["VolumeHitbox"].MouseButton1Click, function()
+        if Volume > 0 then
+            PreMuteVolume = Volume
+            SetVolumeUI(0)
+        else
+            SetVolumeUI(PreMuteVolume)
+        end
+        LastVolumeSent = Volume
+        SendVolume(Volume)
+        RefreshSoon()
     end)
 
     Connect(Items["ExpandButton"].MouseButton1Click, function()
         SetExpanded(not IsExpanded)
     end)
 
-    Connect(Items["PlayPause"].MouseButton1Click, function()
-        local play = not LastKnownPlaying
-        if CurrentTrack then
-            if CurrentTrack.IsPlaying then
-                CurrentTrack.Progress = math.min(
-                    CurrentTrack.Progress + (tick() - CurrentTrack.UpdatedAt) * 1000, CurrentTrack.Duration)
+    Connect(Items["QueueTab"].MouseButton1Click, function() SetSidebarTab("queue") end)
+    Connect(Items["RecentTab"].MouseButton1Click, function() SetSidebarTab("recent") end)
+    Connect(Items["LyricsTab"].MouseButton1Click, function() SetSidebarTab("lyrics") end)
+
+    Connect(Items["SearchInput"].Focused, function()
+        if not IsExpanded then SetExpanded(true) end
+    end)
+    Connect(Items["SearchInput"].Changed, function(prop)
+        if prop == "Text" then
+            QueueSearch(Items["SearchInput"].Text)
+        end
+    end)
+    Connect(Items["FilterButton"].MouseButton1Click, function()
+        if SearchFilter == "track" then SearchFilter = "album"
+        elseif SearchFilter == "album" then SearchFilter = "artist"
+        else SearchFilter = "track" end
+        Items["FilterButton"].Text = (SearchFilter == "track" and "Tracks"
+            or SearchFilter == "album" and "Albums" or "Artists")
+        RunSearch(Items["SearchInput"].Text)
+    end)
+    Connect(Items["SearchResults"].ChildAdded, function()
+        if SearchHasMore and not SearchLoadingMore and #SearchTrackResults < SearchMaxResults then
+            if Items["SearchResults"].CanvasPosition.Y
+                >= Items["SearchResults"].AbsoluteCanvasSize.Y - Items["SearchResults"].AbsoluteSize.Y - 60 then
+                LoadMoreResults()
             end
-            CurrentTrack.UpdatedAt = tick()
-            CurrentTrack.IsPlaying = play
-        end
-        LastKnownPlaying = play
-        Net.PlayLockUntil = os.clock() + 1.5
-        task.spawn(play and Resume or Pause)
-        if Icons["PlayPause"] then
-            Icons["PlayPause"].Image = LastKnownPlaying
-                and "rbxassetid://9607545382"
-                or  "rbxassetid://9622475855"
-        end
-        RefreshSoon()
-    end)
-
-    Connect(Items["Shuffle"].MouseButton1Click, function()
-        task.spawn(Shuffle, not (CurrentTrack and CurrentTrack.Shuffle))
-        RefreshSoon()
-    end)
-
-    Connect(Items["Previous"].MouseButton1Click, function()
-        task.spawn(Previous)
-        if Icons["Previous"] then
-            Tween(Icons["Previous"], { ImageColor3 = Library.AccentColor }, TweenInfo.new(0.1))
-            task.delay(0.25, function()
-                if Destroyed then return end
-                if Icons["Previous"] then
-                    Tween(Icons["Previous"], { ImageColor3 = Library.FontColor }, TweenInfo.new(0.2))
-                end
-            end)
-        end
-        RefreshSoon()
-    end)
-
-    Connect(Items["Skip"].MouseButton1Click, function()
-        task.spawn(Next)
-        if Icons["Skip"] then
-            Tween(Icons["Skip"], { ImageColor3 = Library.AccentColor }, TweenInfo.new(0.1))
-            task.delay(0.25, function()
-                if Destroyed then return end
-                if Icons["Skip"] then
-                    Tween(Icons["Skip"], { ImageColor3 = Library.FontColor }, TweenInfo.new(0.2))
-                end
-            end)
-        end
-        RefreshSoon()
-    end)
-
-    Connect(Items["Repeat"].MouseButton1Click, function()
-        local on = CurrentTrack and CurrentTrack.RepeatState and CurrentTrack.RepeatState ~= "off"
-        task.spawn(Repeat, not on)
-        RefreshSoon()
-    end)
-
-    local function ApplyVolumeFromMouse()
-        local bar = Items["VolumeBar"]
-        local alpha = 1 - math.clamp((Mouse.Y - bar.AbsolutePosition.Y) / math.max(bar.AbsoluteSize.Y, 1), 0, 1)
-        local v = math.floor(alpha * 100 + 0.5)
-        SetVolumeUI(v)
-        local now = tick()
-        if now - LastVolumeSent > 0.2 then
-            LastVolumeSent = now
-            task.spawn(SendVolume, v)
-        end
-    end
-
-    -- [TOUCH] volume slider: accept taps/drags from a finger too
-    Connect(Items["VolumeHitbox"].InputBegan, function(input)
-        if not IsClick(input) then return end
-        VolumeDragging = true
-        ApplyVolumeFromMouse()
-    end)
-
-    Connect(InputService.InputChanged, function(input)
-        if VolumeDragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch) then
-            ApplyVolumeFromMouse()
         end
     end)
-
-    Connect(InputService.InputEnded, function(input)
-        if not VolumeDragging then return end
-        if not IsClick(input) then return end
-        VolumeDragging = false
-        task.spawn(SendVolume, Volume)
-    end)
-
-    Connect(Items["ProgressHitbox"].InputBegan, function(input)
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1
-            and input.UserInputType ~= Enum.UserInputType.Touch then return end
-        Seeking = true
-        SetSeekingFromInput(input)
-    end)
-
-    Connect(InputService.InputChanged, function(input)
-        if not Seeking then return end
-        if input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch then
-            SetSeekingFromInput(input)
-        end
-    end)
-
-    Connect(InputService.InputEnded, function(input)
-        if not Seeking then return end
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1
-            and input.UserInputType ~= Enum.UserInputType.Touch then return end
-        Seeking = false
-        if CurrentTrack then
-            Net.SeekLockUntil = os.clock() + 1.2
-            task.spawn(Seek, CurrentTrack.Progress)
-            RefreshSoon()
-        end
-    end)
-
-    Connect(Items["SpotifyPlayer"].InputEnded, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-            CustomPosition = Items["SpotifyPlayer"].Position
-        end
-    end)
-
-    New("UIListLayout", { Name="\0", Parent=Items["LyricsScroll"],
-        SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,2) })
-
-    local function Alive()
-        return not Destroyed and Library and Items["SpotifyPlayer"] and Items["SpotifyPlayer"].Parent
-    end
-
-    -- polling: faster while playing, slower while paused or hidden
-    task.spawn(function()
-        while Alive() do
-            if not SkippingTo then Spotify:Refresh() end
-            local started = os.clock()
-            while Alive() do
-                local delay = (IsVisible and LastKnownPlaying) and PollInterval or IdleInterval
-                -- check again right as the current song ends
-                if CurrentTrack and CurrentTrack.IsPlaying then
-                    local left = (CurrentTrack.Duration - CurrentTrack.Progress) / 1000
-                    if left > 0 then delay = math.clamp(left + 0.3, 0.5, delay) end
-                end
-                if os.clock() - started >= delay then break end
-                task.wait(0.25)
+    Connect(Items["SearchResults"].Changed, function(prop)
+        if prop ~= "CanvasPosition" then return end
+        if SearchHasMore and not SearchLoadingMore and #SearchTrackResults < SearchMaxResults then
+            if Items["SearchResults"].CanvasPosition.Y
+                >= Items["SearchResults"].AbsoluteCanvasSize.Y - Items["SearchResults"].AbsoluteSize.Y - 60 then
+                LoadMoreResults()
             end
         end
     end)
 
-    -- progress bar and lyric highlight
-    task.spawn(function()
-        while Alive() do
-            local ok, err = pcall(function()
-                if Seeking and CurrentTrack then
-                    SetSeekingFromInput({ Position = UserInputService:GetMouseLocation() })
+    for index, row in ipairs(ResultButtons) do
+        Connect(row.Button.MouseButton1Click, function()
+            local result = SearchResults[index]
+            if not result then return end
+            if result.IsBack then
+                SearchResults = SearchTrackResults
+                UpdateResults()
+                return
+            end
+            if result.IsAlbum then
+                local tracks = GetAlbumTracks(result.AlbumId)
+                if #tracks > 0 then
+                    local back = {
+                        Title = "← Back",
+                        Album = result.Title,
+                        Artist = "",
+                        Cover = result.Cover,
+                        Uri = "",
+                        IsBack = true,
+                    }
+                    SearchResults = { back }
+                    for _, t in ipairs(tracks) do table.insert(SearchResults, t) end
+                    UpdateResults()
                 end
-                if IsVisible and CurrentTrack and CurrentTrack.IsPlaying and not Seeking then
-                    local p = math.min(CurrentTrack.Progress + ((tick() - CurrentTrack.UpdatedAt) * 1000),
-                                       CurrentTrack.Duration)
-                    SetProgress(p, CurrentTrack.Duration, true)
-                    if IsExpanded and SidebarTab == "lyrics" then
-                        UpdateLyricsHighlight(p)
-                    end
-                end
-            end)
-            if not ok then warn("[Spotify] progress error: " .. tostring(err)) end
-            task.wait(0.1)
-        end
-    end)
+                return
+            end
+            if result.Uri and result.Uri ~= "" then
+                PlayUri(result.Uri)
+                RefreshSoon()
+            end
+        end)
+        Connect(row.Button.MouseButton2Click, function()
+            local result = SearchResults[index]
+            if result and result.Uri and result.Uri ~= "" then
+                local mouse = UserInputService:GetMouseLocation()
+                ShowContextMenu(result, mouse.X, mouse.Y)
+            end
+        end)
+        Library:OnLongPress(row.Button, function()
+            local result = SearchResults[index]
+            if result and result.Uri and result.Uri ~= "" then
+                local mouse = UserInputService:GetMouseLocation()
+                ShowContextMenu(result, mouse.X, mouse.Y)
+            end
+        end)
+    end
 
-    Connect(RunService.Heartbeat, function(dt)
-        if Destroyed or not IsVisible then return end
-        local cover = Items["Cover"]
-        if not cover or not cover.Parent then return end
-        local target = (CurrentTrack and LastKnownPlaying) and 27 or 0 -- degrees per second
-        CoverSpeed += (target - CoverSpeed) * math.min(dt * 2, 1)
-        if target == 0 and CoverSpeed < 0.2 then CoverSpeed = 0 end
+    RunService.RenderStepped:Connect(function(dt)
+        if Destroyed or not Items["Cover"] then return end
+        if CurrentTrack and CurrentTrack.IsPlaying then
+            CoverSpeed = math.min(CoverSpeed + dt * 60, 20)
+        else
+            CoverSpeed = math.max(CoverSpeed - dt * 60, 0)
+        end
         if CoverSpeed > 0 then
             CoverSpin = (CoverSpin + CoverSpeed * dt) % 360
-            cover.Rotation = CoverSpin
+            Items["Cover"].Rotation = CoverSpin
         end
     end)
+
+    Lyr.BuildSettings()
 
     task.spawn(function()
-        while not Destroyed and Library and Items["SpotifyPlayer"] and Items["SpotifyPlayer"].Parent do
-            task.wait(1)
-        end
-        if not Destroyed then
-            Cleanup()
-        end
+        task.wait(0.2)
+        Spotify:Refresh()
     end)
+    task.delay(1, Poll)
 
-    if Library.ScreenGui then
-        Connect(Library.ScreenGui.Destroying, Cleanup)
-    end
-
-    if typeof(game.BindToClose) == "function" then
-        pcall(function() game:BindToClose(Cleanup) end)
-    end
-
-    UpdateResults()
-    Lyr.BuildSettings()
-    SetSidebarTab("queue")
-    SetExpanded(false, true)
-    Spotify:Center()
     return Spotify
 end
 
