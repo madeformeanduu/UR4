@@ -5633,7 +5633,7 @@ function Library:CreateSpotifyPlayer()
         Text="Queue", BackgroundTransparency=1, AutoButtonColor=false,
         TextXAlignment=Enum.TextXAlignment.Left,
         Position=UDim2.new(0,8,0,6),
-        Size=UDim2.new(0.34,-8,0,14), BorderSizePixel=0,
+        Size=UDim2.new(0.25,-8,0,14), BorderSizePixel=0,
         ZIndex=2,
     }, { TextColor3='AccentColor' })
 
@@ -5642,8 +5642,8 @@ function Library:CreateSpotifyPlayer()
         Parent=Items["LyricsFrame"], TextColor3=ThemeInactiveText,
         Text="Recent", BackgroundTransparency=1, AutoButtonColor=false,
         TextXAlignment=Enum.TextXAlignment.Center,
-        Position=UDim2.new(0.33,0,0,6),
-        Size=UDim2.new(0.34,0,0,14), BorderSizePixel=0,
+        Position=UDim2.new(0.25,0,0,6),
+        Size=UDim2.new(0.25,0,0,14), BorderSizePixel=0,
         ZIndex=2,
     })
 
@@ -5651,9 +5651,9 @@ function Library:CreateSpotifyPlayer()
         Name="\0", Font=Library.Font, TextSize=14,
         Parent=Items["LyricsFrame"], TextColor3=ThemeInactiveText,
         Text="Lyrics", BackgroundTransparency=1, AutoButtonColor=false,
-        TextXAlignment=Enum.TextXAlignment.Right,
-        Position=UDim2.new(0.66,0,0,6),
-        Size=UDim2.new(0.34,-8,0,14), BorderSizePixel=0,
+        TextXAlignment=Enum.TextXAlignment.Center,
+        Position=UDim2.new(0.5,0,0,6),
+        Size=UDim2.new(0.25,0,0,14), BorderSizePixel=0,
         ZIndex=2,
     })
 
@@ -6766,6 +6766,10 @@ function Library:CreateSpotifyPlayer()
         Items["QueueScroll"].Visible  = isQueue
         Items["RecentScroll"].Visible = isRecent
         Items["LyricsScroll"].Visible = isLyrics
+        if Items["SettingsTab"] then
+            Items["SettingsTab"].TextColor3 = name == "settings" and Library.AccentColor or ThemeInactiveText
+            Items["SettingsScroll"].Visible = name == "settings"
+        end
 
         if isRecent then
             LoadRecent()
@@ -7399,6 +7403,10 @@ function Library:CreateSpotifyPlayer()
     -- 3D lyrics floating in front of the camera
     function Spotify:Set3DLyrics(enabled)
         local World = Lyr.World
+        if not Destroyed and Lyr.RefreshToggle then
+            Lyr.Options.Enabled = enabled and true or false
+            Lyr.RefreshToggle()
+        end
         if not enabled then
             if World then
                 Lyr.World = nil
@@ -7413,21 +7421,48 @@ function Library:CreateSpotifyPlayer()
         Lyr.World = World
 
         local function CurrentText()
-            if not CurrentTrack or not CurrentLyricsSynced then return "" end
+            local function Escape(value)
+                return (value:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+            end
+            local function Status(value)
+                return Escape(value), value
+            end
+
+            if not CurrentTrack then return Status("No song playing") end
             local ms = CurrentTrack.Progress
             if CurrentTrack.IsPlaying then
                 ms = math.min(ms + (tick() - CurrentTrack.UpdatedAt) * 1000, CurrentTrack.Duration)
             end
+            local lines = CurrentLyrics
+            if not CurrentLyricsSynced then
+                local cached = LyricsCache[CurrentTrack.TrackId]
+                if not cached then return Status("Loading lyrics...") end
+                if cached.Instrumental then return Status("Instrumental") end
+                if cached.Missing or (cached.Plain or "") == "" then return Status("No lyrics found") end
+
+                -- plain lyrics have no timestamps: spread them evenly over the song
+                if not cached.Estimated then
+                    local texts = {}
+                    for raw in cached.Plain:gmatch("[^\r\n]+") do
+                        if raw:match("%S") then table.insert(texts, raw) end
+                    end
+                    cached.Estimated = {}
+                    for i, value in ipairs(texts) do
+                        cached.Estimated[i] = {
+                            Time = CurrentTrack.Duration * (0.05 + 0.9 * (i - 1) / #texts),
+                            Text = value,
+                        }
+                    end
+                end
+                lines = cached.Estimated
+            end
+
             local active
-            for _, line in ipairs(CurrentLyrics) do
+            for _, line in ipairs(lines) do
                 if line.Time > ms then break end
                 active = line
             end
-            if not active then return "" end
-
-            local function Escape(value)
-                return (value:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
-            end
+            if not active or active.Text == "" then return Status("...") end
 
             if not active.Words then
                 local plain = Escape(active.Text)
@@ -7452,12 +7487,11 @@ function Library:CreateSpotifyPlayer()
             part.Transparency = 1
             part.Size = Vector3.new(14, 2.4, 0.05)
 
-            local gui = Instance.new("SurfaceGui")
-            gui.Face = Enum.NormalId.Front
+            local gui = Instance.new("BillboardGui")
+            gui.Size = UDim2.fromScale(14 * Lyr.Options.Size, 2.4 * Lyr.Options.Size)
             gui.AlwaysOnTop = true
             gui.LightInfluence = 0
-            gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-            gui.PixelsPerStud = 50
+            gui.Adornee = part
             gui.Parent = part
 
             local label = Instance.new("TextLabel")
@@ -7478,7 +7512,7 @@ function Library:CreateSpotifyPlayer()
             stroke.Transparency = 1
             stroke.Parent = label
 
-            part.CFrame = World.Base * CFrame.new(0, -3, -13) * CFrame.Angles(0, math.pi, 0)
+            part.CFrame = World.Base * CFrame.new(0, -3, -Lyr.Options.Distance)
             part.Parent = camera
             table.insert(World.Lines, 1, { Part = part, Label = label, Stroke = stroke, Y = -3, Alpha = 1 })
         end
@@ -7503,13 +7537,14 @@ function Library:CreateSpotifyPlayer()
             for i = #World.Lines, 1, -1 do
                 local line = World.Lines[i]
                 local current = i == 1 and World.Text ~= ""
-                local targetY = current and -1.8 or (-1.8 + i * 1.7)
+                local base = Lyr.Options.Height
+                local targetY = current and base or (base + i * 1.7 * Lyr.Options.Size)
                 local targetAlpha = current and 0 or (i <= 2 and 0.65 or 1)
                 line.Y += (targetY - line.Y) * ease
                 line.Alpha += (targetAlpha - line.Alpha) * ease
                 line.Label.TextTransparency = line.Alpha
                 line.Stroke.Transparency = line.Alpha
-                line.Part.CFrame = World.Base * CFrame.new(0, line.Y, -13) * CFrame.Angles(0, math.pi, 0)
+                line.Part.CFrame = World.Base * CFrame.new(0, line.Y, -Lyr.Options.Distance)
 
                 if i > 2 and line.Alpha > 0.95 then
                     line.Part:Destroy()
@@ -7519,6 +7554,83 @@ function Library:CreateSpotifyPlayer()
         end)
 
         if CurrentTrack then LoadLyricsForTrack(CurrentTrack) end
+    end
+
+    Lyr.Options = { Enabled = false, Size = 1, Distance = 13, Height = -1.8 }
+
+    function Lyr.BuildSettings()
+        local path = SpotifyFolder .. "/settings.json"
+        pcall(function()
+            if not isfile(path) then return end
+            local saved = HttpService:JSONDecode(readfile(path))
+            for key, value in pairs(saved) do
+                if type(value) == type(Lyr.Options[key]) then Lyr.Options[key] = value end
+            end
+        end)
+
+        Items["SettingsTab"] = New("TextButton", {
+            Name="\0", Font=Library.Font, TextSize=14,
+            Parent=Items["LyricsFrame"], TextColor3=ThemeInactiveText,
+            Text="Setup", BackgroundTransparency=1, AutoButtonColor=false,
+            TextXAlignment=Enum.TextXAlignment.Right,
+            Position=UDim2.new(0.75,0,0,6),
+            Size=UDim2.new(0.25,-8,0,14), BorderSizePixel=0,
+            ZIndex=2,
+        })
+        Items["SettingsScroll"] = New("Frame", {
+            Name="\0", Parent=Items["LyricsFrame"],
+            Position=UDim2.new(0,8,0,28),
+            Size=UDim2.new(1,-16,1,-36),
+            BackgroundTransparency=1, BorderSizePixel=0,
+            Visible=false, ZIndex=2,
+        })
+        New("UIListLayout", { Name="\0", Parent=Items["SettingsScroll"],
+            SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,5) })
+
+        local function Row(order, label, key, choices)
+            local button = New("TextButton", {
+                Name="\0", Font=Library.Font, TextSize=14,
+                Parent=Items["SettingsScroll"], LayoutOrder=order,
+                Size=UDim2.new(1,0,0,22), AutoButtonColor=false,
+                BackgroundColor3=Library.BackgroundColor, BorderColor3=Library.OutlineColor,
+                TextColor3=Library.FontColor, Text="", ZIndex=3,
+            }, { BackgroundColor3='BackgroundColor'; BorderColor3='OutlineColor'; TextColor3='FontColor' })
+
+            local function Show()
+                local name = tostring(Lyr.Options[key])
+                for _, choice in ipairs(choices) do
+                    if choice[2] == Lyr.Options[key] then name = choice[1] end
+                end
+                button.Text = label .. ": " .. name
+            end
+            Show()
+
+            Connect(button.MouseButton1Click, function()
+                local index = 0
+                for i, choice in ipairs(choices) do
+                    if choice[2] == Lyr.Options[key] then index = i end
+                end
+                Lyr.Options[key] = choices[index % #choices + 1][2]
+                Show()
+                if key == "Enabled" then
+                    Spotify:Set3DLyrics(Lyr.Options.Enabled)
+                elseif key == "Size" and Lyr.World then
+                    Spotify:Set3DLyrics(false)
+                    Spotify:Set3DLyrics(true)
+                end
+                pcall(function() writefile(path, HttpService:JSONEncode(Lyr.Options)) end)
+            end)
+            return Show
+        end
+
+        Lyr.RefreshToggle = Row(1, "3D lyrics", "Enabled", { { "Off", false }, { "On", true } })
+        Row(2, "Size", "Size", { { "Small", 0.7 }, { "Normal", 1 }, { "Large", 1.4 } })
+        Row(3, "Distance", "Distance", { { "Near", 9 }, { "Normal", 13 }, { "Far", 20 } })
+        Row(4, "Position", "Height", { { "Low", -3.5 }, { "Normal", -1.8 }, { "High", 2.5 } })
+
+        Connect(Items["SettingsTab"].MouseButton1Click, function() SetSidebarTab("settings") end)
+
+        if Lyr.Options.Enabled then Spotify:Set3DLyrics(true) end
     end
 
     function Spotify:SetVisibility(b) IsVisible = b ApplyVisibility() end
@@ -7944,6 +8056,7 @@ function Library:CreateSpotifyPlayer()
     end
 
     UpdateResults()
+    Lyr.BuildSettings()
     SetSidebarTab("queue")
     SetExpanded(false, true)
     Spotify:Center()
