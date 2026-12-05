@@ -5141,13 +5141,32 @@ function Library:CreateSpotifyPlayer()
         local function KeyFor(url)
             local hash = 5381
             for i = 1, #url do hash = (hash * 33 + url:byte(i)) % 4294967296 end
-            return string.format("%08x", hash)
+            return string.format("%06x", hash % 16777216)
         end
 
         -- some executors can't register files in nested folders, so try the
         -- workspace root first and remember whichever location works
         local Locations = { "", "spotify_img/", CacheFolder .. "/" }
-        local Preferred, LastError, Warned
+        local Preferred, LastError
+        local Failures, Reports = 0, 0
+        print("[Spotify] image loader v6 running, getcustomasset: " .. tostring(GetCustomAsset ~= nil))
+
+        -- tells us whether Roblox really rendered what we put on the UI
+        local function Report(label, asset)
+            if Reports >= 3 then return end
+            Reports += 1
+            task.spawn(function()
+                local ok, err = pcall(function()
+                    game:GetService("ContentProvider"):PreloadAsync({ asset }, function(_, status)
+                        print("[Spotify] v6 load status: " .. tostring(status))
+                    end)
+                end)
+                if not ok then warn("[Spotify] v6 preload error: " .. tostring(err)) end
+                print("[Spotify] v6 label now shows: " .. tostring(label.Image)
+                    .. " | visible: " .. tostring(label.Visible)
+                    .. " | size: " .. tostring(label.AbsoluteSize))
+            end)
+        end
 
         local function PathIn(location, name)
             if location == "" then return "s" .. name end
@@ -5195,9 +5214,9 @@ function Library:CreateSpotifyPlayer()
                     if delfile then pcall(delfile, path) end
                 end
             end
-            if not Warned then
-                Warned = true
-                warn("[Spotify] getcustomasset rejected every location. Last error: " .. tostring(LastError))
+            Failures += 1
+            if Failures <= 5 then
+                warn("[Spotify] v6 could not save/register " .. name .. ". Last error: " .. tostring(LastError))
             end
             return nil
         end
@@ -5237,6 +5256,7 @@ function Library:CreateSpotifyPlayer()
                 Images.Active += 1
                 task.spawn(function()
                     local ok, asset = pcall(Fetch, url)
+                    if not ok then warn("[Spotify] v6 loader error: " .. tostring(asset)) end
                     asset = ok and asset or nil
                     Images.Active -= 1
                     local waiting = Images.Pending[url]
@@ -5251,7 +5271,12 @@ function Library:CreateSpotifyPlayer()
                         for label in pairs(waiting) do
                             -- skip labels that were reused for another picture
                             if Images.Bound[label] == url then
-                                pcall(function() label.Image = asset end)
+                                local ok2, err = pcall(function() label.Image = asset end)
+                                if ok2 then
+                                    Report(label, asset)
+                                else
+                                    warn("[Spotify] v6 could not set image: " .. tostring(err))
+                                end
                             end
                         end
                     end
