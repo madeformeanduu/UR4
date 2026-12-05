@@ -12,7 +12,7 @@ local HttpService = game:GetService('HttpService');
 local UserInputService = InputService;
 local ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
 
-local apibase        = "https://ur-4.vercel.app/api"
+local API_BASE        = "https://ur-4.vercel.app/api"
 local LogoAssetFolder = "woodie/assets/images"
 local LogoAssetPath   = LogoAssetFolder .. "/mainlogo.png"
 
@@ -117,7 +117,7 @@ function _fetchMainlogo()
     if not req then return nil end
 
     local ok, resp = pcall(req, {
-        Url     = apibase .. "/asset/mainlogo?s=" .. S.session_id,
+        Url     = API_BASE .. "/asset/mainlogo?s=" .. S.session_id,
         Method  = "GET",
         Headers = headers,
     })
@@ -2680,6 +2680,32 @@ do
             { BorderColor3 = 'AccentColor' },
             { BorderColor3 = 'Black' }
         );
+
+        local MaxRegion = Groupbox.ToggleRegionWidth or 170;
+        local TextW = Library:GetTextBounds(Info.Text, Library.Font, 14);
+
+        function UpdateRegion()
+            local W = math.min(MaxRegion, 13 + 6 + TextW + 4);
+            local BaseX = ToggleOuter.AbsolutePosition.X;
+
+            for _, Child in next, ToggleLabel:GetChildren() do
+                if Child:IsA('GuiObject') and Child.Visible then
+                    W = math.min(W, Child.AbsolutePosition.X - BaseX - 2);
+                end;
+            end;
+
+            ToggleRegion.Size = UDim2.new(0, math.max(W, 13), 1, 0);
+        end;
+
+        ToggleLabel.ChildAdded:Connect(function(Child)
+            if Child:IsA('GuiObject') then
+                Child:GetPropertyChangedSignal('AbsolutePosition'):Connect(UpdateRegion);
+                Child:GetPropertyChangedSignal('Visible'):Connect(UpdateRegion);
+                task.defer(UpdateRegion);
+            end;
+        end);
+
+        task.defer(UpdateRegion);
 
         function Toggle:UpdateColors()
             Toggle:Display();
