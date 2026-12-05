@@ -332,6 +332,24 @@ function Library:Create(Class, Properties)
     return _Instance;
 end;
 
+-- animation helpers
+function Library:Tween(Inst, Time, Props, Style)
+    local T = TweenService:Create(Inst, TweenInfo.new(Time, Style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), Props);
+    T:Play();
+    return T;
+end;
+
+function Library:PopIn(Inst, From, Time)
+    local Scale = Inst:FindFirstChild('PopScale');
+    if not Scale then
+        Scale = Instance.new('UIScale');
+        Scale.Name = 'PopScale';
+        Scale.Parent = Inst;
+    end;
+    Scale.Scale = From or 0.92;
+    Library:Tween(Scale, Time or 0.18, { Scale = 1 });
+end;
+
 function Library:ApplyTextStroke(Inst)
     Inst.TextStrokeTransparency = 1;
 
@@ -376,13 +394,18 @@ function Library:MakeDraggable(Instance, Cutoff)
                 return;
             end;
 
+            local LastX, LastY;
+
             while IsHeld(Input) do
-                Instance.Position = UDim2.new(
-                    0,
-                    Mouse.X - ObjPos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
-                    0,
-                    Mouse.Y - ObjPos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
-                );
+                local X, Y = Mouse.X, Mouse.Y;
+
+                if X ~= LastX or Y ~= LastY then
+                    LastX, LastY = X, Y;
+                    Instance.Position = UDim2.fromOffset(
+                        X - ObjPos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
+                        Y - ObjPos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
+                    );
+                end;
 
                 RenderStepped:Wait();
             end;
@@ -453,7 +476,12 @@ function Library:OnHighlight(HighlightInstance, Instance, Properties, Properties
         local Reg = Library.RegistryMap[Instance];
 
         for Property, ColorIdx in next, Properties do
-            Instance[Property] = Library[ColorIdx] or ColorIdx;
+            local Value = Library[ColorIdx] or ColorIdx;
+            if typeof(Value) == 'Color3' then
+                Library:Tween(Instance, 0.12, { [Property] = Value });
+            else
+                Instance[Property] = Value;
+            end;
 
             if Reg and Reg.Properties[Property] then
                 Reg.Properties[Property] = ColorIdx;
@@ -465,7 +493,12 @@ function Library:OnHighlight(HighlightInstance, Instance, Properties, Properties
         local Reg = Library.RegistryMap[Instance];
 
         for Property, ColorIdx in next, PropertiesDefault do
-            Instance[Property] = Library[ColorIdx] or ColorIdx;
+            local Value = Library[ColorIdx] or ColorIdx;
+            if typeof(Value) == 'Color3' then
+                Library:Tween(Instance, 0.12, { [Property] = Value });
+            else
+                Instance[Property] = Value;
+            end;
 
             if Reg and Reg.Properties[Property] then
                 Reg.Properties[Property] = ColorIdx;
@@ -886,7 +919,10 @@ do
         end
 
         DisplayFrame:GetPropertyChangedSignal('AbsolutePosition'):Connect(UpdatePickerPosition)
-        PickerFrameOuter:GetPropertyChangedSignal('Visible'):Connect(UpdatePickerPosition)
+        PickerFrameOuter:GetPropertyChangedSignal('Visible'):Connect(function()
+            UpdatePickerPosition()
+            if PickerFrameOuter.Visible then Library:PopIn(PickerFrameOuter) end
+        end)
 
         local PickerFrameInner = Library:Create('Frame', {
             BackgroundColor3 = Library.BackgroundColor;
@@ -1138,7 +1174,10 @@ do
             end
 
             DisplayFrame:GetPropertyChangedSignal('AbsolutePosition'):Connect(updateMenuPosition)
-            ContextMenu.Container:GetPropertyChangedSignal('Visible'):Connect(updateMenuPosition)
+            ContextMenu.Container:GetPropertyChangedSignal('Visible'):Connect(function()
+                updateMenuPosition()
+                if ContextMenu.Container.Visible then Library:PopIn(ContextMenu.Container) end
+            end)
             ContextMenu.Inner.Layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(updateMenuSize)
 
             task.spawn(updateMenuPosition)
@@ -1499,7 +1538,10 @@ do
         end;
 
         ToggleLabel:GetPropertyChangedSignal('AbsolutePosition'):Connect(UpdateModePosition);
-        ModeSelectOuter:GetPropertyChangedSignal('Visible'):Connect(UpdateModePosition);
+        ModeSelectOuter:GetPropertyChangedSignal('Visible'):Connect(function()
+            UpdateModePosition();
+            if ModeSelectOuter.Visible then Library:PopIn(ModeSelectOuter) end;
+        end);
 
         local ModeSelectInner = Library:Create('Frame', {
             BackgroundColor3 = Library.BackgroundColor;
@@ -2073,6 +2115,7 @@ do
             Settings:Resize();
             PopupOuter.Visible = true;
             UpdatePosition();
+            Library:PopIn(PopupOuter);
             SetIconColor('AccentColor');
 
             Library:SafeCallback(Settings.Callback, true);
@@ -2792,8 +2835,10 @@ do
         end
 
         function Toggle:Display()
-            ToggleInner.BackgroundColor3 = Toggle.Value and Library.AccentColor or Library.MainColor;
-            ToggleInner.BorderColor3 = Toggle.Value and Library.AccentColorDark or Library.OutlineColor;
+            Library:Tween(ToggleInner, 0.15, {
+                BackgroundColor3 = Toggle.Value and Library.AccentColor or Library.MainColor;
+                BorderColor3 = Toggle.Value and Library.AccentColorDark or Library.OutlineColor;
+            });
 
             Library.RegistryMap[ToggleInner].Properties.BackgroundColor3 = Toggle.Value and 'AccentColor' or 'MainColor';
             Library.RegistryMap[ToggleInner].Properties.BorderColor3 = Toggle.Value and 'AccentColorDark' or 'OutlineColor';
@@ -2976,7 +3021,7 @@ do
             end
 
             local X = math.ceil(Library:MapValue(Slider.Value, Slider.Min, Slider.Max, 0, Slider.MaxSize));
-            Fill.Size = UDim2.new(0, X, 1, 0);
+            Library:Tween(Fill, 0.1, { Size = UDim2.new(0, X, 1, 0) });
 
             HideBorderRight.Visible = not (X == Slider.MaxSize or X == 0);
         end;
@@ -3413,13 +3458,19 @@ do
         function Dropdown:OpenDropdown()
             ListOuter.Visible = true;
             Library.OpenedFrames[ListOuter] = true;
-            DropdownArrow.Rotation = 180;
+
+            local Count = #Dropdown.Values;
+            local Height = math.clamp(Count * 20, 0, MAX_DROPDOWN_ITEMS * 20) + 1;
+            ListOuter.ClipsDescendants = true;
+            ListOuter.Size = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, 0);
+            Library:Tween(ListOuter, 0.18, { Size = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, Height) });
+            Library:Tween(DropdownArrow, 0.18, { Rotation = 180 });
         end;
 
         function Dropdown:CloseDropdown()
             ListOuter.Visible = false;
             Library.OpenedFrames[ListOuter] = nil;
-            DropdownArrow.Rotation = 0;
+            Library:Tween(DropdownArrow, 0.18, { Rotation = 0 });
         end;
 
         function Dropdown:OnChanged(Func)
@@ -4459,6 +4510,8 @@ function Library:CreateWindow(...)
         end;
 
         function Tab:ShowTab()
+            if TabFrame.Visible then return end;
+
             for _, Tab in next, Window.Tabs do
                 Tab:HideTab();
             end;
@@ -4467,7 +4520,9 @@ function Library:CreateWindow(...)
             TabButton.BackgroundColor3 = Library.MainColor;
             Library.RegistryMap[TabButton].Properties.BackgroundColor3 = 'MainColor';
             Library:ApplyColorTransparency(TabButton);
+            TabFrame.Position = UDim2.fromOffset(0, 12);
             TabFrame.Visible = true;
+            Library:Tween(TabFrame, 0.25, { Position = UDim2.fromOffset(0, 0) });
         end;
 
         function Tab:HideTab()
@@ -4701,6 +4756,11 @@ function Library:CreateWindow(...)
                 });
 
                 function Tab:Show()
+                    if not Container.Visible then
+                        Container.Position = UDim2.new(0, 4, 0, 28);
+                        Library:Tween(Container, 0.22, { Position = UDim2.new(0, 4, 0, 20) });
+                    end;
+
                     for _, Tab in next, Tabbox.Tabs do
                         Tab:Hide();
                     end;
@@ -4835,6 +4895,7 @@ function Library:CreateWindow(...)
         if Toggled then
             -- A bit scuffed, but if we're going from not toggled -> toggled we want to show the frame immediately so that the fade is visible.
             Outer.Visible = true;
+            Library:PopIn(Outer, 0.94, 0.25);
         end;
 
         -- [TOUCH] the fake triangle cursor is only for mouse devices
