@@ -19,6 +19,22 @@ local ThemeManager = {} do
 	-- these pickers get a transparency bar and drive Library.ColorTransparency
 	local TransparencyFields = { "BackgroundColor", "MainColor", "AccentColor" }
 
+	-- per part overrides: { library slot, display name, has a transparency bar }
+	-- each one follows the base theme until its toggle is switched on
+	local SlotFields = {
+		{ 'WindowColor', 'Window', true },
+		{ 'PanelColor', 'PageBackground', true },
+		{ 'GroupboxColor', 'Groupbox', true },
+		{ 'TabColor', 'Tab', true },
+		{ 'ElementColor', 'Element', true },
+		{ 'HoverColor', 'HoveredElement', false },
+		{ 'InlineColor', 'Inline', false },
+		{ 'Black', 'Border', false },
+		{ 'TextStrokeColor', 'TextStroke', false },
+		{ 'PlaceholderColor', 'PlaceholderText', false },
+		{ 'GradientColor', 'Gradient', false },
+	}
+
 	function ThemeManager:ApplyTheme(theme)
 		local customThemeData = self:GetCustomTheme(theme)
 		local data = customThemeData or (self.BuiltInThemes[theme] and self.BuiltInThemes[theme][2])
@@ -43,6 +59,20 @@ local ThemeManager = {} do
 			end
 		end
 
+		-- per part overrides saved in custom themes; built-in themes turn them off
+		for _, S in next, SlotFields do
+			local pick, on = Options['Slot_' .. S[1]], Toggles['Slot_' .. S[1] .. '_On']
+
+			if pick and on then
+				if type(data[S[1]]) == 'string' then
+					pick:SetValueRGB(Color3.fromHex(data[S[1]]), tonumber(data[S[1] .. 'Transparency']) or 0)
+					on:SetValue(data[S[1] .. 'On'] == true)
+				elseif customThemeData == nil then
+					on:SetValue(false)
+				end
+			end
+		end
+
 		self:ThemeUpdate()
 	end
 
@@ -57,6 +87,17 @@ local ThemeManager = {} do
 		for i, field in next, TransparencyFields do
 			if Options and Options[field] then
 				self.Library.ColorTransparency[field] = Options[field].Transparency or 0
+			end
+		end
+
+		-- per part overrides (the library falls back to the base color when a slot has none)
+		if self.Library.SlotOverride then
+			for _, S in next, SlotFields do
+				local pick, on = Options and Options['Slot_' .. S[1]], Toggles and Toggles['Slot_' .. S[1] .. '_On']
+
+				if pick and on then
+					self.Library.SlotOverride[S[1]] = on.Value and { Color = pick.Value, Transparency = pick.Transparency or 0 } or nil
+				end
 			end
 		end
 
@@ -157,6 +198,29 @@ local ThemeManager = {} do
 		Options.FontColor:OnChanged(UpdateTheme)
 	end
 
+	-- one row per part of the UI: a toggle with a color picker on it (transparency bar where it makes sense)
+	function ThemeManager:CreateCustomizer(groupbox)
+		assert(self.Library, 'Must set ThemeManager.Library first!')
+
+		for _, S in next, SlotFields do
+			local row = groupbox:AddToggle('Slot_' .. S[1] .. '_On', { Text = S[2], Default = false })
+			local info = { Default = self.Library[S[1]] or Color3.new(1, 1, 1), Title = S[2] }
+
+			if S[3] then info.Transparency = 0 end
+
+			row:AddColorPicker('Slot_' .. S[1], info)
+
+			Toggles['Slot_' .. S[1] .. '_On']:OnChanged(function() self:ThemeUpdate() end)
+			Options['Slot_' .. S[1]]:OnChanged(function() self:ThemeUpdate() end)
+		end
+
+		groupbox:AddButton('Reset all parts', function()
+			for _, S in next, SlotFields do
+				Toggles['Slot_' .. S[1] .. '_On']:SetValue(false)
+			end
+		end)
+	end
+
 	function ThemeManager:GetCustomTheme(file)
 		if type(file) ~= 'string' or file == '' then
 			return nil
@@ -191,6 +255,17 @@ local ThemeManager = {} do
 		-- also keep the transparency of the pickers that have one
 		for _, field in next, TransparencyFields do
 			theme[field .. 'Transparency'] = Options[field].Transparency or 0
+		end
+
+		-- per part overrides
+		for _, S in next, SlotFields do
+			local pick, on = Options['Slot_' .. S[1]], Toggles['Slot_' .. S[1] .. '_On']
+
+			if pick and on then
+				theme[S[1]] = pick.Value:ToHex()
+				theme[S[1] .. 'Transparency'] = pick.Transparency or 0
+				theme[S[1] .. 'On'] = on.Value
+			end
 		end
 
 		writefile(self.Folder .. '/themes/' .. file .. '.json', httpService:JSONEncode(theme))
