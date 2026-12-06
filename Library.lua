@@ -5144,37 +5144,88 @@ for char, rows in ("A:14,17,31,17,17 B:30,17,30,17,30 C:15,16,16,16,15 D:30,17,1
     for value in rows:gmatch("%d+") do table.insert(RawrLyrics.Glyphs[char], tonumber(value)) end
 end
 
+-- Cyrillic and Greek letters that have no Latin look-alike
+for char, rows in ("1:31,16,30,17,30 2:31,16,16,16,16 3:14,10,10,31,17 4:21,21,14,21,21 5:30,1,6,1,30 "
+    .. "6:17,19,21,25,17 7:15,9,9,9,17 8:31,17,17,17,17 9:14,21,21,14,4 a:17,17,17,31,1 b:17,17,15,1,1 "
+    .. "c:21,21,21,21,31 d:21,21,21,31,1 e:24,8,14,9,14 f:17,17,25,21,25 g:16,16,30,17,30 h:30,1,7,1,30 "
+    .. "i:18,21,29,21,18 j:15,17,15,9,17 k:4,10,10,17,31 l:14,17,31,17,14 m:4,10,10,17,17 n:31,0,14,0,31 "
+    .. "o:31,8,4,8,31 p:21,21,14,4,4 q:14,17,17,10,27"):gmatch("(%S):([%d,]+)") do
+    RawrLyrics.Glyphs["#" .. char] = {}
+    for value in rows:gmatch("%d+") do table.insert(RawrLyrics.Glyphs["#" .. char], tonumber(value)) end
+end
+
+-- other scripts: every listed character is drawn with the glyph named in front of it
+RawrLyrics.Alphabet = {}
+for glyph, list in pairs({
+    A = "АаΑα", B = "ВвΒβ", E = "ЕеЀΕε", K = "КкΚκ", M = "МмΜ", H = "НнΗη", O = "ОоΟοσς", P = "РрΡρ", C = "СсЄє",
+    T = "ТтΤτ", X = "ХхΧχ", Y = "УуΥυ", I = "ІіΙι", J = "Јј", S = "Ѕѕ", Z = "Ζζ", N = "Νν", U = "μ",
+    ["#1"] = "Бб", ["#2"] = "ГгҐґΓγ", ["#3"] = "Дд", ["#4"] = "Жж", ["#5"] = "Зз", ["#6"] = "ИиЙй",
+    ["#7"] = "Лл", ["#8"] = "ПпΠπ", ["#9"] = "ФфΦφ", ["#a"] = "Цц", ["#b"] = "Чч", ["#c"] = "Шш",
+    ["#d"] = "Щщ", ["#e"] = "Ъъ", ["#f"] = "Ыы", ["#g"] = "Ьь", ["#h"] = "Ээ", ["#i"] = "Юю",
+    ["#j"] = "Яя", ["#k"] = "Δδ", ["#l"] = "Θθ", ["#m"] = "Λλ", ["#n"] = "Ξξ", ["#o"] = "Σ", ["#p"] = "Ψψ",
+    ["#q"] = "Ωω",
+}) do
+    for _, code in utf8.codes(list) do RawrLyrics.Alphabet[code] = { glyph } end
+end
+for code, base in pairs({ [0x419] = "#6", [0x439] = "#6", [0x401] = "E", [0x451] = "E", [0x407] = "I", [0x457] = "I" }) do
+    RawrLyrics.Alphabet[code] = { base, "acute" }
+end
+for _, code in utf8.codes("άΆ") do RawrLyrics.Alphabet[code] = { "A", "acute" } end
+for _, code in utf8.codes("έΈ") do RawrLyrics.Alphabet[code] = { "E", "acute" } end
+for _, code in utf8.codes("ήΉ") do RawrLyrics.Alphabet[code] = { "H", "acute" } end
+for _, code in utf8.codes("ίΐΊϊ") do RawrLyrics.Alphabet[code] = { "I", "acute" } end
+for _, code in utf8.codes("όΌ") do RawrLyrics.Alphabet[code] = { "O", "acute" } end
+for _, code in utf8.codes("ύΰΎϋ") do RawrLyrics.Alphabet[code] = { "Y", "acute" } end
+for _, code in utf8.codes("ώΏ") do RawrLyrics.Alphabet[code] = { "#q", "acute" } end
+
 -- accented letters are drawn as the base letter plus a mark brick (Spanish, French, German...)
 for base, list in pairs({
-    A = "ÀÁÂÃÄÅàáâãäåĄą", C = "ÇçĆć", E = "ÈÉÊËèéêëĘę", I = "ÌÍÎÏìíîï", N = "ÑñŃń",
-    O = "ÒÓÔÕÖØòóôõöø", U = "ÙÚÛÜùúûü", Y = "Ýýÿ", L = "Łł", S = "Śś", Z = "ŹźŻż",
+    A = "ÀÁÂÃÄÅàáâãäåĄąĂăĀāẠạẢảẤấẦầẨẩẪẫẬậẮắẰằẲẳẴẵẶặ", C = "ÇçĆćČč", D = "ĎďĐđ",
+    E = "ÈÉÊËèéêëĘęĚěĒēẸẹẺẻẼẽẾếỀềỂểỄễỆệ", G = "Ğğ", I = "ÌÍÎÏìíîïİıỈỉỊị", N = "ÑñŃńŇň",
+    O = "ÒÓÔÕÖØòóôõöøŐőŌōỌọỎỏỐốỒồỔổỖỗỘộỚớỜờỞởỠỡỢợ", R = "ŘřŔŕ", T = "ŤťŢţ",
+    U = "ÙÚÛÜùúûüŮůŰűŪūỤụỦủỨứỪừỬửỮữỰự", Y = "ÝýÿỲỳỴỵỶỷỸỹ", L = "ŁłĽľĹĺ", S = "ŚśŠšŞş", Z = "ŹźŻżŽž",
 }) do
     for _, code in utf8.codes(list) do
         RawrLyrics.Accents[code] = { base, (code == 209 or code == 241) and "tilde" or "acute" }
+        RawrLyrics.Alphabet[code] = RawrLyrics.Accents[code]
     end
 end
 
--- text -> list of {glyph, mark}. Returns nil when the font cannot draw most of it.
+-- text -> list of {glyph, mark}. Returns nil when a character cannot be drawn with bricks
+-- (Chinese, Japanese, Korean, Arabic, Thai...): those words become a 3D plaque instead.
 function RawrLyrics.Letters(text)
     if not utf8.len(text) then return nil end
-    text = text:gsub("’", "'"):gsub("‘", "'"):gsub("—", "-"):gsub("–", "-"):gsub("…", "...")
-    local out, missing = {}, 0
+    text = text:gsub("’", "'"):gsub("‘", "'"):gsub("“", "'"):gsub("”", "'"):gsub("—", "-"):gsub("–", "-"):gsub("…", "...")
+    local out = {}
     for _, code in utf8.codes(text) do
         if code == 191 then
             table.insert(out, { "^" })
         elseif code == 161 then
             table.insert(out, { "~" })
-        elseif RawrLyrics.Accents[code] then
-            table.insert(out, { RawrLyrics.Accents[code][1], RawrLyrics.Accents[code][2] })
+        elseif RawrLyrics.Alphabet[code] then
+            table.insert(out, RawrLyrics.Alphabet[code])
         elseif code < 128 then
             local char = string.char(code):upper()
             if char ~= "^" and char ~= "~" and RawrLyrics.Glyphs[char] then table.insert(out, { char }) end
-        elseif code > 255 then
-            missing += 1
+        elseif code >= 0x2000 and code <= 0x206F or code == 0xA0 or code == 0x266A or code == 0x266B then
+            -- spaces and punctuation without a glyph are skipped
+        elseif code >= 0x300 and code <= 0x36F then
+            -- combining marks are skipped
+        else
+            return nil
         end
     end
-    if missing > 0 and missing >= #out then return nil end
     return out
+end
+
+-- width, in pixel-font cells, of a word drawn as a plaque
+function RawrLyrics.PlaqueWidth(text)
+    local width = 0
+    for _, code in utf8.codes(text) do
+        width += (code >= 0x2E80 and code <= 0xFFFF and not (code >= 0xFB00 and code <= 0xFDFF)
+            or code >= 0x1F000) and 6.4 or 4.6
+    end
+    return math.max(width, 5)
 end
 
 function RawrLyrics.ColorFor(emphasis)
@@ -5246,7 +5297,9 @@ end
 
 function RawrLyrics.Free(group)
     for _, item in ipairs(group.Items) do
-        if item.Part then
+        if item.Plaque then
+            item.Part:Destroy()
+        elseif item.Part then
             item.Part.Parent = nil
             table.insert(RawrLyrics.Pool, item.Part)
         end
@@ -5305,9 +5358,14 @@ function RawrLyrics.BuildBricks(rows, camera)
         local entry = { Width = 0 }
         for _, word in ipairs(row) do
             local letters = RawrLyrics.Letters(word.Text)
-            if not letters then return false end
-            table.insert(entry, { Letters = letters, Time = word.Time, Emphasis = (utf8.len(word.Text) or 0) > 6 })
-            entry.Width += (#letters + 1) * 6
+            local item = { Letters = letters, Time = word.Time, Emphasis = (utf8.len(word.Text) or 0) > 6 }
+            if letters then
+                entry.Width += (#letters + 1) * 6
+            else
+                item.Plaque, item.Span = word.Text, RawrLyrics.PlaqueWidth(word.Text)
+                entry.Width += item.Span + 6
+            end
+            table.insert(entry, item)
         end
         widest = math.max(widest, entry.Width - 6)
         table.insert(prepared, entry)
@@ -5319,6 +5377,46 @@ function RawrLyrics.BuildBricks(rows, camera)
         local x = -(row.Width - 6) * unit / 2
         for _, word in ipairs(row) do
             local count = 0
+            if word.Plaque then
+                local span = word.Span * unit
+                local part = Instance.new("Part")
+                part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+                part.CastShadow = false
+                part.Material = Enum.Material[options.Material]
+                part.Transparency = 1
+                local target
+                if flat then
+                    part.Size = Vector3.new(span, unit * 5 * 1.55, unit * options.Depth)
+                    target = CFrame.new(x + span / 2, unit * options.Depth / 2, (rowIndex - #prepared) * unit * 10)
+                        * CFrame.Angles(-math.rad(90), 0, 0)
+                else
+                    part.Size = Vector3.new(span, unit * 5, unit * options.Depth * 1.5)
+                    target = CFrame.new(x + span / 2, (2.5 + (#prepared - rowIndex) * 7) * unit, 0)
+                end
+                local gui = Instance.new("SurfaceGui")
+                gui.Face = Enum.NormalId.Back
+                gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+                gui.PixelsPerStud = 40
+                gui.LightInfluence = 0
+                gui.Parent = part
+                local label = Instance.new("TextLabel")
+                label.BackgroundTransparency = 1
+                label.Size = UDim2.fromScale(1, 1)
+                label.TextScaled = true
+                label.Font = Enum.Font.GothamBold
+                label.TextStrokeTransparency = 0.6
+                label.TextTransparency = 1
+                label.Text = word.Plaque
+                label.Parent = gui
+                part.CFrame = anchor * target - Vector3.new(0, 4, 0)
+                part.Parent = camera
+                table.insert(group.Items, {
+                    Part = part, Target = target, Time = word.Time, Emphasis = word.Emphasis,
+                    Shade = 0.9, Plaque = true, Label = label,
+                })
+                x += span + unit * 6
+                continue
+            end
             local function Brick(px, line, length, time)
                 local part = RawrLyrics.Take()
                 local target
@@ -5375,6 +5473,7 @@ function RawrLyrics.BuildText(rows, camera)
     local options = RawrLyrics.Options
     local ok, font = pcall(function() return Enum.Font[options.Font] end)
     font = ok and font or Enum.Font.GothamBlack
+    local neon = options.Look == "Neon"
     local follow = options.Mode == "Centered"
     local height = follow and 1.4 * options.Size / 1.8 or options.Size
 
@@ -5422,7 +5521,7 @@ function RawrLyrics.BuildText(rows, camera)
                 W = item.Width / totalW, H = height / totalH,
                 Emphasis = (utf8.len(item.Word.Text) or 0) > 6,
             }
-            for _, name in ipairs({ "Shadow", "Label" }) do
+            for _, name in ipairs(neon and { "Label" } or { "Shadow", "Label" }) do
                 local label = Instance.new("TextLabel")
                 label.AnchorPoint = Vector2.new(0.5, 0.5)
                 label.BackgroundTransparency = 1
@@ -5436,6 +5535,14 @@ function RawrLyrics.BuildText(rows, camera)
                 label.Size = UDim2.fromScale(entry.W, entry.H)
                 label.Parent = gui
                 entry[name] = label
+                if neon then
+                    -- glowing tube look: bright core with a thick coloured outline
+                    local stroke = Instance.new("UIStroke")
+                    stroke.Thickness = 2.5
+                    stroke.Transparency = 1
+                    stroke.Parent = label
+                    entry.Stroke = stroke
+                end
             end
             table.insert(group.Items, entry)
         end
@@ -5469,10 +5576,18 @@ function RawrLyrics.Animate(group, camera, ms)
             local alpha = eased * (1 - leaving)
             local shift = style == "Fade" and 0 or (1 - eased) * word.H * (style == "Drop" and -0.8 or 0.8)
             word.Label.Position = UDim2.fromScale(word.CX, word.CY + shift)
-            word.Shadow.Position = UDim2.fromScale(word.CX + word.H * 0.03, word.CY + shift + word.H * 0.07)
             word.Label.TextTransparency = 1 - alpha
-            word.Shadow.TextTransparency = 1 - alpha * 0.55
-            word.Label.TextColor3 = RawrLyrics.ColorFor(word.Emphasis)
+            if word.Stroke then
+                local color = RawrLyrics.ColorFor(word.Emphasis)
+                word.Stroke.Color = color
+                word.Stroke.Transparency = 1 - alpha * 0.85
+                word.Stroke.Thickness = 2.5 + math.sin(os.clock() * 3 + word.Time) * 0.7
+                word.Label.TextColor3 = color:Lerp(Color3.new(1, 1, 1), 0.7)
+            else
+                word.Shadow.Position = UDim2.fromScale(word.CX + word.H * 0.03, word.CY + shift + word.H * 0.07)
+                word.Shadow.TextTransparency = 1 - alpha * 0.55
+                word.Label.TextColor3 = RawrLyrics.ColorFor(word.Emphasis)
+            end
         end
         return true
     end
@@ -5491,11 +5606,17 @@ function RawrLyrics.Animate(group, camera, ms)
         if brick.Alpha ~= alpha then
             brick.Alpha = alpha
             brick.Part.Transparency = alpha
+            if brick.Label then brick.Label.TextTransparency = alpha end
         end
         local color = RawrLyrics.ColorFor(brick.Emphasis)
         if brick.Color ~= color then
             brick.Color = color
             brick.Part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
+            if brick.Label then
+                local light = color.R * 0.3 + color.G * 0.59 + color.B * 0.11
+                brick.Label.TextColor3 = light > 0.55 and Color3.new(0.05, 0.05, 0.05) or Color3.new(1, 1, 1)
+                brick.Label.TextStrokeColor3 = light > 0.55 and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
+            end
         end
         local frame = anchor * brick.Target - Vector3.new(0, (1 - t) ^ 3 * 4, 0)
         if pull > 0 then
@@ -5815,7 +5936,7 @@ function RawrLyrics.Setup(ctx)
     ctx.Connect(ctx.Items["SettingsTab"].MouseButton1Click, function() ctx.SelectTab("settings") end)
 
     local function Bricks() return RawrLyrics.Options.Look == "Bricks" end
-    local function Text() return RawrLyrics.Options.Look == "Text" end
+    local function Text() return RawrLyrics.Options.Look ~= "Bricks" end
     local function Placed() return Bricks() or (Text() and RawrLyrics.Options.Mode == "World") end
 
     -- the on/off switch is never saved, so 3D lyrics always start off
@@ -5828,7 +5949,7 @@ function RawrLyrics.Setup(ctx)
     ctx.Connect(toggle.MouseButton1Click, function() RawrLyrics.Enable(not RawrLyrics.Running) end)
 
     RawrLyrics.Header("STYLE")
-    RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
+    RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" }, { "Neon", "Neon" } })
     RawrLyrics.Choice("Text style", "Mode", { { "Centered", "Centered" }, { "In world", "World" } }, Text)
     RawrLyrics.Choice("Font", "Font", {
         { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" },
