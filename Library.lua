@@ -5123,8 +5123,7 @@ RawrLyrics = {
     Rows = {}, Connections = {}, Turn = 0,
     Defaults = {
         Look = "Bricks", Layout = "Standing", Mode = "Centered",
-        Size = 1.8, Distance = 18, Height = 0, Offset = 0, Depth = 1,
-        ScreenLock = false, ScreenX = 0.5, ScreenY = 0.75,
+        Size = 1.8, Distance = 30, Height = 0, Offset = 0, Depth = 1,
         Material = "Brick", Animation = "Rise", Font = "GothamBlack",
         Color = "White",
     },
@@ -5195,18 +5194,42 @@ function RawrLyrics.Params()
     return params
 end
 
--- always in front of the player, standing on the ground
-function RawrLyrics.Anchor(camera)
+-- height of the solid floor under a point (ignores characters and invisible parts)
+function RawrLyrics.Ground(point, fallback)
+    local params = RawrLyrics.Params()
+    local ignore = params.FilterDescendantsInstances
+    for _, player in ipairs(game:GetService("Players"):GetPlayers()) do
+        if player.Character then table.insert(ignore, player.Character) end
+    end
+    for _ = 1, 6 do
+        params.FilterDescendantsInstances = ignore
+        local hit = workspace:Raycast(point, Vector3.new(0, -300, 0), params)
+        if not hit then break end
+        if hit.Instance:IsA("Terrain") or (hit.Instance.CanCollide and hit.Instance.Transparency < 0.9) then
+            return hit.Position.Y
+        end
+        table.insert(ignore, hit.Instance)
+    end
+    return fallback
+end
+
+-- in front of the player, turned at most 45 degrees to either side
+function RawrLyrics.Anchor(camera, angle)
     local character = game:GetService("Players").LocalPlayer.Character
     local root = character and character:FindFirstChild("HumanoidRootPart")
     local origin = root and root.Position or camera.CFrame.Position
     local look = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
     if look.Magnitude < 0.01 then look = camera.CFrame.UpVector * Vector3.new(1, 0, 1) end
-    look = look.Unit
+    look = CFrame.Angles(0, math.rad(angle or 0), 0):VectorToWorldSpace(look.Unit)
     local spot = origin + look * RawrLyrics.Options.Distance
-    local hit = workspace:Raycast(spot + Vector3.new(0, 6, 0), Vector3.new(0, -80, 0), RawrLyrics.Params())
-    spot = Vector3.new(spot.X, hit and hit.Position.Y or origin.Y - 3, spot.Z)
+    local height = RawrLyrics.Ground(Vector3.new(spot.X, origin.Y + 4, spot.Z), origin.Y - 3)
+    spot = Vector3.new(spot.X, height, spot.Z)
     return CFrame.lookAt(spot, spot + look), origin
+end
+
+function RawrLyrics.NextAngle()
+    RawrLyrics.Turn = RawrLyrics.Turn % 5 + 1
+    return ({ 0, -30, 30, -45, 45 })[RawrLyrics.Turn]
 end
 
 function RawrLyrics.Take()
@@ -5273,7 +5296,8 @@ function RawrLyrics.BuildBricks(rows, camera)
     local options = RawrLyrics.Options
     local flat = options.Layout == "Flat"
     local unit = options.Size / 5
-    local anchor = RawrLyrics.Anchor(camera)
+    local angle = RawrLyrics.NextAngle()
+    local anchor = RawrLyrics.Anchor(camera, angle)
 
     -- measure first so words with unknown alphabets can fall back to text
     local prepared, widest = {}, 1
@@ -5289,7 +5313,7 @@ function RawrLyrics.BuildBricks(rows, camera)
         table.insert(prepared, entry)
     end
 
-    local group = { Items = {}, Born = os.clock() }
+    local group = { Items = {}, Born = os.clock(), Angle = angle }
     for rowIndex, row in ipairs(prepared) do
         -- "front" of the anchor faces away from the player, so screen right is local +X
         local x = -(row.Width - 6) * unit / 2
@@ -5306,7 +5330,7 @@ function RawrLyrics.BuildBricks(rows, camera)
                     part.Size = Vector3.new(unit * length * 0.96, unit * 0.96, unit * options.Depth * 1.5)
                     target = CFrame.new(px, (5.5 - line + (#prepared - rowIndex) * 7) * unit, 0)
                 end
-                part.CFrame = anchor * target
+                part.CFrame = anchor * target - Vector3.new(0, 4, 0)
                 part.Parent = camera
                 count += 1
                 table.insert(group.Items, {
@@ -5373,24 +5397,11 @@ function RawrLyrics.BuildText(rows, camera)
     part.Transparency, part.Size = 1, Vector3.new(0.1, 0.1, 0.1)
 
     local group = { Items = {}, Born = os.clock(), Holder = part, Follow = follow }
-    local screen
-    if options.ScreenLock then
-        -- flat text fixed on the screen where the user dragged it
-        part:Destroy()
-        local view = RawrLyrics.Ctx.Library.ScreenGui.AbsoluteSize
-        local pixels = math.min(options.Size * 18, view.X * 0.9 / totalW * height) / height
-        screen = Instance.new("Frame")
-        screen.BackgroundTransparency = 1
-        screen.AnchorPoint = Vector2.new(0.5, 0.5)
-        screen.Position = UDim2.fromScale(options.ScreenX, options.ScreenY)
-        screen.Size = UDim2.fromOffset(totalW * pixels, totalH * pixels)
-        screen.ZIndex = 40
-        group.Holder, group.Screen = screen, true
-    elseif not follow then
+    if not follow then
         group.Base = (RawrLyrics.Anchor(camera) * CFrame.new(0, totalH / 2 + options.Height, 0)).Position
     end
-    local gui = screen
-    if not screen then
+    local gui
+    do
         part.Position = group.Base or camera.CFrame.Position + camera.CFrame.LookVector * 13
         gui = Instance.new("BillboardGui")
         gui.Size = UDim2.fromScale(totalW, totalH)
@@ -5429,11 +5440,7 @@ function RawrLyrics.BuildText(rows, camera)
             table.insert(group.Items, entry)
         end
     end
-    if screen then
-        screen.Parent = RawrLyrics.Ctx.Library.ScreenGui
-    else
-        part.Parent = camera
-    end
+    part.Parent = camera
     table.insert(RawrLyrics.Groups, group)
 end
 
@@ -5451,7 +5458,7 @@ function RawrLyrics.Animate(group, camera, ms)
     local style = RawrLyrics.Options.Animation
 
     if group.Holder then
-        if not group.Screen then
+        do
             local base = group.Follow and camera.CFrame:PointToWorldSpace(Vector3.new(0, -3 + RawrLyrics.Options.Height, -13)) or group.Base
             group.Holder.Position = base + Vector3.new(0, leaving * leaving, 0)
         end
@@ -5471,7 +5478,7 @@ function RawrLyrics.Animate(group, camera, ms)
     end
 
     -- bricks follow the player; a finished verse flies back into them
-    local anchor, origin = RawrLyrics.Anchor(camera)
+    local anchor, origin = RawrLyrics.Anchor(camera, group.Angle)
     group.Height = group.Height and group.Height + (anchor.Y - group.Height) * 0.2 or anchor.Y
     anchor += Vector3.new(0, group.Height - anchor.Y, 0)
     local pull = leaving * leaving
@@ -5480,7 +5487,7 @@ function RawrLyrics.Animate(group, camera, ms)
     for _, brick in ipairs(group.Items) do
         local t = group.Retired and (brick.T or 0) or math.clamp((ms - brick.Time + 120) / 220, 0, 1)
         brick.T = t
-        local alpha = math.max(1 - t, leaving)
+        local alpha = t <= 0 and 1 or leaving
         if brick.Alpha ~= alpha then
             brick.Alpha = alpha
             brick.Part.Transparency = alpha
@@ -5490,7 +5497,7 @@ function RawrLyrics.Animate(group, camera, ms)
             brick.Color = color
             brick.Part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
         end
-        local frame = anchor * brick.Target
+        local frame = anchor * brick.Target - Vector3.new(0, (1 - t) ^ 3 * 4, 0)
         if pull > 0 then
             frame += (origin - frame.Position) * pull
         end
@@ -5660,52 +5667,6 @@ function RawrLyrics.Enable(on)
     RawrLyrics.Refresh()
 end
 
--- drag a box around the screen, press Lock to keep text there (2D only)
-function RawrLyrics.StopPlacing()
-    for _, connection in ipairs(RawrLyrics.Connections) do connection:Disconnect() end
-    RawrLyrics.Connections = {}
-    if RawrLyrics.Marker then RawrLyrics.Marker:Destroy() RawrLyrics.Marker = nil end
-end
-
-function RawrLyrics.StartPlacing()
-    RawrLyrics.StopPlacing()
-    local input, library = game:GetService("UserInputService"), RawrLyrics.Ctx.Library
-    local box = library:Create("TextButton", {
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(RawrLyrics.Options.ScreenX, RawrLyrics.Options.ScreenY),
-        Size = UDim2.fromOffset(260, 44), AutoButtonColor = false,
-        BackgroundColor3 = library.MainColor, BorderColor3 = library.AccentColor,
-        TextColor3 = library.FontColor, Font = library.Font, TextSize = 14,
-        Text = "drag me - right click to lock", ZIndex = 400, Parent = library.ScreenGui,
-    })
-    RawrLyrics.Marker = box
-
-    local function Lock()
-        RawrLyrics.Options.ScreenX = box.Position.X.Scale
-        RawrLyrics.Options.ScreenY = box.Position.Y.Scale
-        RawrLyrics.Options.ScreenLock = true
-        RawrLyrics.StopPlacing()
-        RawrLyrics.Changed_(true)
-    end
-
-    table.insert(RawrLyrics.Connections, box.MouseButton2Click:Connect(Lock))
-    table.insert(RawrLyrics.Connections, box.InputBegan:Connect(function(key)
-        local touch = key.UserInputType == Enum.UserInputType.Touch
-        if key.UserInputType ~= Enum.UserInputType.MouseButton1 and not touch then return end
-        local start, from = key.Position, box.Position
-        repeat
-            local now = touch and key.Position or input:GetMouseLocation() - game:GetService("GuiService"):GetGuiInset()
-            local view = library.ScreenGui.AbsoluteSize
-            box.Position = UDim2.fromScale(
-                math.clamp(from.X.Scale + (now.X - start.X) / view.X, 0.05, 0.95),
-                math.clamp(from.Y.Scale + (now.Y - start.Y) / view.Y, 0.05, 0.95))
-            game:GetService("RunService").RenderStepped:Wait()
-        until (touch and key.UserInputState == Enum.UserInputState.End)
-            or (not touch and not input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
-        if touch then Lock() end
-    end))
-end
-
 function RawrLyrics.Save()
     pcall(function()
         writefile(RawrLyrics.Ctx.Folder .. "/lyrics3d.json", game:GetService("HttpService"):JSONEncode(RawrLyrics.Options))
@@ -5834,6 +5795,9 @@ function RawrLyrics.Setup(ctx)
         RawrLyrics.Options.Color = "White"
     end
 
+    RawrLyrics.Options.Distance = math.clamp(RawrLyrics.Options.Distance, 20, 70)
+    if RawrLyrics.Options.Distance == 20 then RawrLyrics.Options.Distance = 30 end
+
     ctx.Items["SettingsTab"] = ctx.New("TextButton", {
         Name = "\0", Font = ctx.Library.Font, TextSize = 14, Parent = ctx.Items["LyricsFrame"],
         TextColor3 = ctx.Inactive, Text = "Setup", BackgroundTransparency = 1, AutoButtonColor = false,
@@ -5852,8 +5816,7 @@ function RawrLyrics.Setup(ctx)
 
     local function Bricks() return RawrLyrics.Options.Look == "Bricks" end
     local function Text() return RawrLyrics.Options.Look == "Text" end
-    local function Free() return Text() and not RawrLyrics.Options.ScreenLock end
-    local function Placed() return Bricks() or (Free() and RawrLyrics.Options.Mode == "World") end
+    local function Placed() return Bricks() or (Text() and RawrLyrics.Options.Mode == "World") end
 
     -- the on/off switch is never saved, so 3D lyrics always start off
     local state
@@ -5866,7 +5829,7 @@ function RawrLyrics.Setup(ctx)
 
     RawrLyrics.Header("STYLE")
     RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
-    RawrLyrics.Choice("Text style", "Mode", { { "Centered", "Centered" }, { "In world", "World" } }, Free)
+    RawrLyrics.Choice("Text style", "Mode", { { "Centered", "Centered" }, { "In world", "World" } }, Text)
     RawrLyrics.Choice("Font", "Font", {
         { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" },
         { "Bangers", "Bangers" }, { "Creepy", "Creepster" }, { "SciFi", "SciFi" }, { "Antique", "Antique" },
@@ -5882,13 +5845,8 @@ function RawrLyrics.Setup(ctx)
 
     RawrLyrics.Header("POSITION")
     RawrLyrics.Slider("Letter height", "Size", 0.6, 6, 0.2, " studs")
-    RawrLyrics.Slider("Distance", "Distance", 6, 50, 1, " studs", Placed)
-    RawrLyrics.Slider("Height", "Height", -4, 10, 0.5, " studs", Free)
-    RawrLyrics.Button("Drag and lock on screen", RawrLyrics.StartPlacing, Text)
-    RawrLyrics.Button("Unlock from screen", function()
-        RawrLyrics.Options.ScreenLock = false
-        RawrLyrics.Changed_(true)
-    end, function() return Text() and RawrLyrics.Options.ScreenLock end)
+    RawrLyrics.Slider("Distance", "Distance", 20, 70, 1, " studs", Placed)
+    RawrLyrics.Slider("Height", "Height", -4, 10, 0.5, " studs", Text)
     RawrLyrics.Slider("Timing", "Offset", -1000, 1000, 50, " ms")
 
     RawrLyrics.Header("COLOR")
@@ -8259,7 +8217,6 @@ function Library:CreateSpotifyPlayer()
         if Destroyed then return end
         Destroyed = true
         RawrLyrics.Enable(false)
-        RawrLyrics.StopPlacing()
         SkippingTo = false
         Images.Queue, Images.Pending = {}, {}
         Lyr.Pool = {}
