@@ -8973,10 +8973,22 @@ local _SkeletonColor = _SkeletonToggle:AddColorPicker('SkeletonColor', {
     Transparency = 0
 })
 
--- Marin ESP
+-- Image ESP
 ImageESP_Objects = {}
 ImageESP_Enabled = false
-ImageESP_FilePath = "woodie/assets/images/kitagawa.webp"
+ImageESP_Selected = "marin"
+
+ImageESP_Images = {
+    marin = {
+        Name = "Marin Kitagawa",
+        Path = "woodie/assets/images/kitagawa.webp",
+    },
+    tung = {
+        Name = "Tung Tung Sahur",
+        Path = "woodie/assets/images/tung.png",
+    },
+}
+
 ImageESP_Config = {
     Size = 3.7,
     HeightScale = 0.9,
@@ -8985,18 +8997,23 @@ ImageESP_Config = {
     AspectRatio = Vector2.new(1.5, 1),
 }
 
-ImageESP_Cached = nil
+ImageESP_Cache = {}
 ImageESP_PlayerConns = {}
 ImageESP_ConnectionAdded = nil
 ImageESP_ConnectionRemoving = nil
 ImageESP_ConnectionLocalAdded = nil
 ImageESP_RenderConnection = nil
 
+function ImageESP_GetPath()
+    local entry = ImageESP_Images[ImageESP_Selected]
+    return entry and entry.Path or ImageESP_Images.marin.Path
+end
+
 function ImageESP_LoadAsset(path)
-    if ImageESP_Cached then return ImageESP_Cached end
+    if ImageESP_Cache[path] then return ImageESP_Cache[path] end
     local success, result = pcall(function() return getcustomasset(path) end)
     if success and result then
-        ImageESP_Cached = result
+        ImageESP_Cache[path] = result
         return result
     end
     return nil
@@ -9049,7 +9066,6 @@ function ImageESP_UpdatePositions()
     if not cam then return end
     local camPos = cam.CFrame.Position
     local maxDist = ImageESP_Config.MaxDistance
-    local maxDistSq = maxDist * maxDist
 
     for uid, data in pairs(ImageESP_Objects) do
         if not data.part or not data.part.Parent then
@@ -9089,7 +9105,7 @@ function ImageESP_Refresh()
 
     if not ImageESP_Enabled then return end
 
-    local img = ImageESP_LoadAsset(ImageESP_FilePath)
+    local img = ImageESP_LoadAsset(ImageESP_GetPath())
     if not img then return end
 
     for _, plr in ipairs(Players:GetPlayers()) do
@@ -9106,7 +9122,7 @@ function ImageESP_TrackPlayer(plr)
     table.insert(conns, plr.CharacterAdded:Connect(function()
         task.wait(0.5)
         if ImageESP_Enabled then
-            local img = ImageESP_LoadAsset(ImageESP_FilePath)
+            local img = ImageESP_LoadAsset(ImageESP_GetPath())
             if img then ImageESP_Create(plr, img) end
         end
     end))
@@ -9203,26 +9219,48 @@ function ImageESP_Stop()
     ImageESP_Clear()
 end
 
-_78:AddToggle('MarinESP', {
-    Text = 'Marin ESP',
-    Tooltip = 'Displays an anime image overlay on players',
+local imageESPToggle = _78:AddToggle("ImageESP", {
+    Text = "Image ESP",
+    Tooltip = 'Displays a character image overlay on players',
     Default = false,
     Searchable = true,
-    Callback = function(value)
-        ImageESP_Enabled = value
-        if value then
-            ImageESP_Start()
-            ImageESP_Refresh()
-        else
-            ImageESP_Stop()
-        end
-    end,
 })
+
+local ImageESPSettings = imageESPToggle:AddSettings({
+    Title = 'Image ESP Settings',
+    Width = 200,
+})
+
+ImageESPSettings:AddDropdown("ImageESPCharacter", {
+    Text = "ESP Character",
+    Values = { "Marin Kitagawa", "Tung Tung Sahur" },
+    Default = "Marin Kitagawa",
+    Searchable = true,
+})
+
+local imageESPToggleRef = imageESPToggle
+
+Toggles.ImageESP:OnChanged(function(value)
+    ImageESP_Enabled = value
+    if value then
+        ImageESP_Start()
+        ImageESP_Refresh()
+    else
+        ImageESP_Stop()
+    end
+end)
+
+Options.ImageESPCharacter:OnChanged(function(value)
+    ImageESP_Selected = (value == "Tung Tung Sahur") and "tung" or "marin"
+    if ImageESP_Enabled then
+        ImageESP_Refresh()
+    end
+end)
 
 _48:OnUnload(function()
     ImageESP_Enabled = false
     ImageESP_Stop()
-    ImageESP_Cached = nil
+    ImageESP_Cache = {}
 end)
 
 -- China hat core
@@ -21269,15 +21307,19 @@ local function _syncSilentKey()
         if not Options or not Options.EnabledKeybind then return end
         local raw = Options.EnabledKeybind.Value
         if not raw then return end
+
         local s = tostring(raw):gsub("^%s+", ""):gsub("%s+$", "")
-        if s == "" then return end
-        _104.keybind = s
-        if shared and shared.hitman and shared.hitman.silent then
-            shared.hitman.silent.key = s
+        s = s:gsub("^Enum%.KeyCode%.", "")
+        if s == "" or s:lower() == "none" or s:lower() == "unknown" then
+            s = "None"
         end
+        _104.keybind = s
     end)
     if not ok then warn("[sa] sync error: " .. tostring(err)) end
-    if type(_104.keybind) ~= "string" or _104.keybind == "" then _104.keybind = "Q" end
+
+    if type(_104.keybind) ~= "string" or _104.keybind == "" then
+        _104.keybind = "Q"
+    end
     if shared and shared.hitman and shared.hitman.silent then
         shared.hitman.silent.key = _104.keybind
     end
@@ -21315,103 +21357,47 @@ if Options.VoidHideKeybind then
     end)
 end
 
-_216_kbCache = { raw = nil, kc = nil, mouse = nil }
-_216_voidCache = { raw = nil, kc = nil, mouse = nil }
-
-function _216(input, processed)
+local function _216(input, processed)
     if processed then return end
 
-    do
-        ok, err = pcall(function()
-            kb = _104 and _104.keybind
-            if kb ~= _216_kbCache.raw then
-                _216_kbCache.raw = kb
-                _216_kbCache.kc = nil
-                _216_kbCache.mouse = nil
-                if type(kb) == "string" and kb ~= "" then
-                    k = kb:upper()
-                    if k == "MB1" then _216_kbCache.mouse = Enum.UserInputType.MouseButton1
-                    elseif k == "MB2" then _216_kbCache.mouse = Enum.UserInputType.MouseButton2
-                    elseif k == "MB3" then _216_kbCache.mouse = Enum.UserInputType.MouseButton3
-                    else
-                        okEnum, kc = pcall(function() return Enum.KeyCode[kb] end)
-                        if not okEnum or not kc then
-                            okEnum, kc = pcall(function() return Enum.KeyCode[kb:sub(1,1):upper() .. kb:sub(2):lower()] end)
-                        end
-                        if not okEnum or not kc then
-                            okEnum, kc = pcall(function() return Enum.KeyCode[k] end)
-                        end
-                        if okEnum and kc then _216_kbCache.kc = kc end
-                    end
-                end
-            end
-            if _216_kbCache.kc and input.KeyCode == _216_kbCache.kc then
-                _197(); return
-            end
-            if _216_kbCache.mouse and input.UserInputType == _216_kbCache.mouse then
-                _197(); return
-            end
-        end)
-        if not ok then
-            warn("[silent aim] input handler error: " .. tostring(err))
+    local function matches(bind)
+        if typeof(bind) == "EnumItem" then
+            if bind == Enum.KeyCode.Unknown then return false end
+            return input.KeyCode == bind or input.UserInputType == bind
         end
+        if type(bind) ~= "string" then return false end
+
+        local name = bind:gsub("^%s+", ""):gsub("%s+$", "")
+        name = name:gsub("^[Ee]num%.[Kk]ey[Cc]ode%.", "")
+        local lower = name:lower()
+        if lower == "" or lower == "none" or lower == "unknown" then return false end
+
+        if lower == "mb1" then return input.UserInputType == Enum.UserInputType.MouseButton1 end
+        if lower == "mb2" then return input.UserInputType == Enum.UserInputType.MouseButton2 end
+        if lower == "mb3" then return input.UserInputType == Enum.UserInputType.MouseButton3 end
+
+        if input.KeyCode == Enum.KeyCode.Unknown then return false end
+        return input.KeyCode.Name:lower() == lower
     end
 
-    do
-        ok, err = pcall(function()
-            if not Options or not Options.VoidHideKeybind then return end
-            raw = Options.VoidHideKeybind.Value
-            if raw ~= _216_voidCache.raw then
-                _216_voidCache.raw = raw
-                _216_voidCache.kc = nil
-                _216_voidCache.mouse = nil
-                if raw then
-                    if typeof(raw) == "EnumItem" then
-                        _216_voidCache.kc = raw
-                    else
-                        s = tostring(raw):gsub("^%s+", ""):gsub("%s+$", "")
-                        if s ~= "" then
-                            cleaned = s:lower():gsub("enum%.keycode%.", "")
-                            up = cleaned:upper()
-                            if up == "MB1" then _216_voidCache.mouse = Enum.UserInputType.MouseButton1
-                            elseif up == "MB2" then _216_voidCache.mouse = Enum.UserInputType.MouseButton2
-                            elseif up == "MB3" then _216_voidCache.mouse = Enum.UserInputType.MouseButton3
-                            else
-                                candidates = { s, cleaned, up }
-                                for _, name in ipairs(candidates) do
-                                    okEnum, kc = pcall(function() return Enum.KeyCode[name] end)
-                                    if okEnum and kc then _216_voidCache.kc = kc break end
-                                end
-                                if not _216_voidCache.kc then
-                                    title = s:sub(1,1):upper() .. s:sub(2):lower()
-                                    okEnum, kc = pcall(function() return Enum.KeyCode[title] end)
-                                    if okEnum and kc then _216_voidCache.kc = kc end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            if _216_voidCache.kc and input.KeyCode == _216_voidCache.kc then
-                _147(); return
-            end
-            if _216_voidCache.mouse and input.UserInputType == _216_voidCache.mouse then
-                _147(); return
-            end
-        end)
-        if not ok then
-            warn("[vh] input handler error: " .. tostring(err))
-        end
+    local ok, err = pcall(function()
+        if matches(_104.keybind) then _197() end
+    end)
+    if not ok then
+        warn("[silent aim] input handler error: " .. tostring(err))
+    end
+
+    ok, err = pcall(function()
+        local option = Options and Options.VoidHideKeybind
+        if option and matches(option.Value) then _147() end
+    end)
+    if not ok then
+        warn("[vh] input handler error: " .. tostring(err))
     end
 end
 
 if _130 then
-    _G._SilentInputConn = _54.InputBegan:Connect(function(input, processed)
-        ok, err = pcall(_216, input, processed)
-        if not ok then
-            warn("[silent aim] input handler error: " .. tostring(err))
-        end
-    end)
+    _G._SilentInputConn = _54.InputBegan:Connect(_216)
 end
 
 if _128 then
