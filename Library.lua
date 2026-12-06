@@ -5218,6 +5218,94 @@ function RawrLyrics.Letters(text)
     return out
 end
 
+-- Every other script (Chinese, Japanese, Korean, Arabic, Hebrew, Thai, Hindi...) is drawn from the
+-- GNU Unifont bitmap font (16 pixel rows). It is downloaded once and cached next to the Spotify files.
+RawrLyrics.Font = { Data = nil, Cache = {}, State = "idle" }
+RawrLyrics.FontUrls = {
+    "https://raw.githubusercontent.com/libsdl-org/SDL/33dadbf137a09e19328e5b6800235d49f673d315/test/unifont-13.0.06.hex",
+    "https://raw.githubusercontent.com/libsdl-org/SDL/main/test/unifont-13.0.06.hex",
+}
+
+function RawrLyrics.LoadFont()
+    local font = RawrLyrics.Font
+    if font.State ~= "idle" then return end
+    font.State = "loading"
+    task.spawn(function()
+        local library = RawrLyrics.Ctx and RawrLyrics.Ctx.Library
+        local base = (library and library.Directory) or "spotifyforRawr"
+        local path = base .. "/Spotify/unifont.hex"
+        local data
+        pcall(function()
+            if isfile and readfile and isfile(path) then
+                local body = readfile(path)
+                if #body > 1000000 then data = body end
+            end
+        end)
+        if not data then
+            local send = request or http_request or (syn and syn.request)
+            for _, url in ipairs(RawrLyrics.FontUrls) do
+                if data or not send then break end
+                local ok, response = pcall(send, { Url = url, Method = "GET" })
+                local body = ok and response and response.Body
+                if body and #body > 1000000 and body:match("^%x+:") then
+                    data = body
+                    pcall(function()
+                        if writefile then
+                            if makefolder then pcall(makefolder, base) pcall(makefolder, base .. "/Spotify") end
+                            writefile(path, body)
+                        end
+                    end)
+                end
+            end
+        end
+        if data then
+            font.Data = "\n" .. (data:gsub("\r", ""))
+            font.State = "ready"
+        else
+            font.State = "failed"
+        end
+    end)
+end
+
+-- {Cols = 8 or 16, Rows = {16 numbers}} for one character, or nil
+function RawrLyrics.Bitmap(code)
+    local font = RawrLyrics.Font
+    local cached = font.Cache[code]
+    if cached ~= nil then return cached or nil end
+    if not font.Data then return nil end
+    local _, stop = font.Data:find(string.format("\n%04X:", code), 1, true)
+    if not stop then font.Cache[code] = false return nil end
+    local hex = font.Data:match("^(%x+)", stop + 1)
+    if not hex or (#hex ~= 32 and #hex ~= 64) then font.Cache[code] = false return nil end
+    local per = #hex / 16
+    local glyph = { Cols = per * 4, Rows = {} }
+    for row = 1, 16 do glyph.Rows[row] = tonumber(hex:sub((row - 1) * per + 1, row * per), 16) end
+    font.Cache[code] = glyph
+    return glyph
+end
+
+-- a word as a list of bitmaps; nil while the font is still downloading or when a character is missing
+function RawrLyrics.BitmapWord(text)
+    if not utf8.len(text) then return nil end
+    local out, right = {}, 0
+    for _, code in utf8.codes(text) do
+        if (code >= 0x300 and code <= 0x36F) or (code >= 0x200B and code <= 0x200F) or code == 0xFE0F or code == 0xA0 then
+            -- invisible
+        else
+            local glyph = RawrLyrics.Bitmap(code)
+            if not glyph then return nil end
+            table.insert(out, glyph)
+            if (code >= 0x590 and code <= 0x8FF) or (code >= 0xFB1D and code <= 0xFEFF) then right += 1 end
+        end
+    end
+    if #out == 0 then return nil end
+    if right * 2 > #out then
+        -- right-to-left scripts read from the right
+        for i = 1, #out // 2 do out[i], out[#out - i + 1] = out[#out - i + 1], out[i] end
+    end
+    return out
+end
+
 -- width, in pixel-font cells, of a word drawn as a plaque
 function RawrLyrics.PlaqueWidth(text)
     local width = 0
@@ -5328,7 +5416,14 @@ end
 function RawrLyrics.Screens(words, limit)
     local screens, rows, row, length = {}, {}, {}, 0
     for index, word in ipairs(words) do
-        local size = utf8.len(word.Text) or #word.Text
+        local size = 0
+        if utf8.len(word.Text) then
+            for _, code in utf8.codes(word.Text) do
+                size += ((code >= 0x2E80 and code < 0xFB00) or (code >= 0xFF00 and code < 0xFFF0)) and 2 or 1
+            end
+        else
+            size = #word.Text
+        end
         if #row > 0 and length + size + 1 > limit then
             table.insert(rows, row)
             row, length = {}, 0
@@ -5364,6 +5459,14 @@ function RawrLyrics.BuildBricks(rows, camera)
             if letters then
                 entry.Width += (#letters + 1) * 6
             else
+                RawrLyrics.LoadFont()
+                item.Bitmap = RawrLyrics.BitmapWord(word.Text)
+            end
+            if item.Bitmap then
+                local studs = 0
+                for _, glyph in ipairs(item.Bitmap) do studs += (glyph.Cols + 1) * options.Size / 14 end
+                entry.Width += studs / unit + 6
+            elseif not letters then
                 item.Plaque, item.Span = word.Text, RawrLyrics.PlaqueWidth(word.Text)
                 entry.Width += item.Span + 6
             end
@@ -5422,6 +5525,55 @@ function RawrLyrics.BuildBricks(rows, camera)
                     Shade = 0.9, Plaque = true, Label = label, Pop = orbit,
                 })
                 x += span + unit * 6
+                continue
+            end
+            if word.Bitmap then
+                local u = options.Size / 14
+                local function BitBrick(px, r, length, time)
+                    local part = RawrLyrics.Take()
+                    local target
+                    if flat then
+                        part.Size = Vector3.new(u * length * 0.96, unit * options.Depth, u * 1.5 * 0.96)
+                        target = CFrame.new(px, unit * options.Depth / 2,
+                            (r - 8.5) * u * 1.5 + (rowIndex - #prepared) * unit * 10)
+                    else
+                        part.Size = Vector3.new(u * length * 0.96, u * 0.96, unit * options.Depth * 1.5)
+                        target = CFrame.new(px, 2.5 * unit + (8.5 - r) * u + 1.5 * u + (#prepared - rowIndex) * 7 * unit, 0)
+                        if orbit then
+                            local theta = px / radius
+                            target = CFrame.new(radius * math.sin(theta), target.Y, radius * (1 - math.cos(theta)))
+                                * CFrame.Angles(0, -theta, 0)
+                        end
+                    end
+                    part.CFrame = anchor * target - Vector3.new(0, 4, 0)
+                    part.Parent = camera
+                    count += 1
+                    table.insert(group.Items, {
+                        Part = part, Target = target, Time = time,
+                        Emphasis = word.Emphasis, Pop = orbit, WordTime = word.Time,
+                        Shade = 1 - (r - 1) * 0.02,
+                    })
+                end
+                for _, glyph in ipairs(word.Bitmap) do
+                    for r = 1, 16 do
+                        local bits, column = glyph.Rows[r], 0
+                        while column < glyph.Cols do
+                            if bit32.btest(bits, bit32.lshift(1, glyph.Cols - 1 - column)) then
+                                local length = 1
+                                while column + length < glyph.Cols
+                                    and bit32.btest(bits, bit32.lshift(1, glyph.Cols - 1 - column - length)) do
+                                    length += 1
+                                end
+                                BitBrick(x + (column + length / 2) * u, r, length, word.Time + (16 - r) * 12 + count)
+                                column += length
+                            else
+                                column += 1
+                            end
+                        end
+                    end
+                    x += (glyph.Cols + 1) * u
+                end
+                x += unit * 6
                 continue
             end
             local function Brick(px, line, length, time)
