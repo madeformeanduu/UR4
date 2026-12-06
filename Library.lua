@@ -2286,7 +2286,7 @@ do
         local Groupbox = self;
         local Container = Groupbox.Container;
 
-        Library:Create('Frame', {
+        return Library:Create('Frame', {
             BackgroundTransparency = 1;
             Size = UDim2.new(1, 0, 0, Size);
             ZIndex = 1;
@@ -2500,24 +2500,33 @@ do
         end
 
 
-        function Button:AddButton(...)
+        -- Button:AddButton(...) puts up to four buttons side by side on one row; SubButton:AddButton works too
+        local Row = { Button }
+        local function AddToRow(...)
+            if #Row >= 4 then return Row[#Row] end
             local SubButton = {}
 
             ProcessButtonParams('SubButton', SubButton, ...)
 
-            self.Outer.Size = UDim2.new(0.5, -2, 0, 20)
+            table.insert(Row, SubButton)
+            local N = #Row
+            Button.Outer.Size = UDim2.new(1 / N, -(4 + 4 * (N - 1)) / N, 0, 20)
 
             SubButton.Outer, SubButton.Inner, SubButton.Label = CreateBaseButton(SubButton)
 
-            SubButton.Outer.Position = UDim2.new(1, 3, 0, 0)
-            SubButton.Outer.Size = UDim2.fromOffset(self.Outer.AbsoluteSize.X - 2, self.Outer.AbsoluteSize.Y)
-            SubButton.Outer.Parent = self.Outer
+            SubButton.Outer.Position = UDim2.new(N - 1, 4 * (N - 1), 0, 0)
+            SubButton.Outer.Size = UDim2.new(1, 0, 1, 0)
+            SubButton.Outer.Parent = Button.Outer
 
             function SubButton:AddTooltip(tooltip)
                 if type(tooltip) == 'string' then
                     Library:AddToolTip(tooltip, self.Outer)
                 end
                 return SubButton
+            end
+
+            function SubButton:AddButton(...)
+                return AddToRow(...)
             end
 
             if type(SubButton.Tooltip) == 'string' then
@@ -2527,6 +2536,10 @@ do
             InitEvents(SubButton)
             Library:AddSearchable(Groupbox, SubButton, SubButton.Outer, 'Button')
             return SubButton
+        end
+
+        function Button:AddButton(...)
+            return AddToRow(...)
         end
 
         if type(Button.Tooltip) == 'string' then
@@ -2960,7 +2973,7 @@ do
         return Toggle;
     end;
 
-    function Funcs:AddSlider(Idx, Info)
+    function Funcs:AddSlider(Idx, Info, Host)
         assert(Info.Default, 'AddSlider: Missing default value.');
         assert(Info.Text, 'AddSlider: Missing slider text.');
         assert(Info.Min, 'AddSlider: Missing minimum value.');
@@ -2980,8 +2993,11 @@ do
         local Groupbox = self;
         local Container = Groupbox.Container;
 
+        -- a slider that shares a row always shows its name inside the bar
+        if Host then Info.Compact = true end
+
         if not Info.Compact then
-            Library:CreateLabel({
+            Slider.TopLabel = Library:CreateLabel({
                 Size = UDim2.new(1, 0, 0, 10);
                 TextSize = 14;
                 Text = Info.Text;
@@ -2991,7 +3007,7 @@ do
                 Parent = Container;
             });
 
-            Groupbox:AddBlank(3);
+            Slider.TopBlank = Groupbox:AddBlank(3);
         end
 
         local SliderOuter = Library:Create('Frame', {
@@ -2999,8 +3015,11 @@ do
             BorderColor3 = Color3.new(0, 0, 0);
             Size = UDim2.new(1, -4, 0, 13);
             ZIndex = 5;
-            Parent = Container;
+            Parent = Host and Host.Outer or Container;
         });
+        Slider.Outer = SliderOuter;
+        Slider.Info = Info;
+        Slider.Row = Host and Host.Row or { Slider };
 
         Library:AddToRegistry(SliderOuter, {
             BorderColor3 = 'Black';
@@ -3085,6 +3104,32 @@ do
             HideBorderRight.Visible = not (X == Slider.MaxSize or X == 0);
         end;
 
+        -- keep the bar width in step with the row when sliders share it
+        function Slider:Share()
+            if Slider.Shared then return end
+            Slider.Shared = true
+            SliderInner:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+                local W = SliderInner.AbsoluteSize.X - 2
+                if W > 20 then
+                    Slider.MaxSize = W
+                    Slider:Display()
+                end
+            end)
+            task.defer(function()
+                local W = SliderInner.AbsoluteSize.X - 2
+                if W > 20 then
+                    Slider.MaxSize = W
+                    Slider:Display()
+                end
+            end)
+        end
+
+        function Slider:AddSlider(Idx2, Info2)
+            local head = Host or Slider
+            if #head.Row >= 3 then return head.Row[#head.Row] end
+            return Groupbox:AddSlider(Idx2, Info2, head)
+        end
+
         function Slider:OnChanged(Func)
             Slider.Changed = Func;
             Func(Slider.Value);
@@ -3166,8 +3211,25 @@ do
         Library:AddSearchable(Groupbox, Info, SliderOuter, 'Slider');
 
         Slider:Display();
-        Groupbox:AddBlank(Info.BlankSize or 6);
-        Groupbox:Resize();
+
+        if Host then
+            local n = #Host.Row
+            SliderOuter.Size = UDim2.new(1, 0, 1, 0)
+            SliderOuter.Position = UDim2.new(n, 4 * n, 0, 0)
+            table.insert(Host.Row, Slider)
+            n = #Host.Row
+            Host.Outer.Size = UDim2.new(1 / n, -(4 + 4 * (n - 1)) / n, 0, 13)
+            Host.Info.Compact = true
+            if Host.TopLabel then Host.TopLabel.Visible = false Host.TopLabel.Size = UDim2.new(1, 0, 0, 0) end
+            if Host.TopBlank then Host.TopBlank.Size = UDim2.new(1, 0, 0, 0) end
+            Host:Share()
+            Slider:Share()
+            for _, member in ipairs(Host.Row) do member:Display() end
+            Groupbox:Resize();
+        else
+            Groupbox:AddBlank(Info.BlankSize or 6);
+            Groupbox:Resize();
+        end
 
         Options[Idx] = Slider;
 
@@ -3829,8 +3891,9 @@ do
     Library.NotificationArea = Library:GetNotificationArea('topleft');
 
     local WatermarkOuter = Library:Create('Frame', {
+        AnchorPoint = Vector2.new(0.5, 0);
         BorderColor3 = Color3.new(0, 0, 0);
-        Position = UDim2.new(0, 100, 0, -25);
+        Position = UDim2.new(0.5, 0, 0, 8);
         Size = UDim2.new(0, 213, 0, 20);
         ZIndex = 200;
         Visible = false;
