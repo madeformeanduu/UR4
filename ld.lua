@@ -5823,51 +5823,48 @@ X_ot = _iwanttodiekillmenowimworthless:AddToggle('CrossOutline', {
     :AddColorPicker('CrossOutlineColor3', { Default = _G.X.ocols[3], Title = 'Color 3' })
     :AddColorPicker('CrossOutlineColor4', { Default = _G.X.ocols[4], Title = 'Color 4' })
 
-_iwanttodiekillmenowimworthless:AddSlider('CrossRotation', { 
-    Text = 'rotation', 
-    Default = _G.X.rot, 
+-- two sliders per row (sub sliders)
+_iwanttodiekillmenowimworthless:AddSlider('CrossRotation', {
+    Text = 'rotation',
+    Default = _G.X.rot,
     Min = 0, Max = 360, Rounding = 0, Suffix = '°', Compact = true,
     Tooltip = 'The maximum angle the crosshair can rotate'
-})
-_iwanttodiekillmenowimworthless:AddSlider('CrossSpinSpeed', { 
-    Text = 'speed', 
-    Default = _G.X.sspd, 
+}):AddSlider('CrossSpinSpeed', {
+    Text = 'spin',
+    Default = _G.X.sspd,
     Min = 0, Max = 5, Rounding = 1, Suffix = 'rps', Compact = true,
     Tooltip = 'How fast the crosshair spins continuously'
 })
-_iwanttodiekillmenowimworthless:AddSlider('CrossBounce', { 
-    Text = 'bounce', 
-    Default = _G.X.bnc, 
+_iwanttodiekillmenowimworthless:AddSlider('CrossBounce', {
+    Text = 'bounce',
+    Default = _G.X.bnc,
     Min = 0, Max = 100, Rounding = 0, Suffix = 'px', Compact = true,
     Tooltip = 'How far the crosshair arms move in and out'
-})
-_iwanttodiekillmenowimworthless:AddSlider('CrossBounceSpeed', { 
-    Text = 'speed', 
-    Default = _G.X.bspd, 
+}):AddSlider('CrossBounceSpeed', {
+    Text = 'bounce spd',
+    Default = _G.X.bspd,
     Min = 0, Max = 5, Rounding = 1, Compact = true,
     Tooltip = 'How fast the bounce animation plays'
 })
-_iwanttodiekillmenowimworthless:AddSlider('CrossOffset', { 
-    Text = 'offset', 
-    Default = _G.X.off, 
+_iwanttodiekillmenowimworthless:AddSlider('CrossOffset', {
+    Text = 'offset',
+    Default = _G.X.off,
     Min = 0, Max = 200, Rounding = 0, Suffix = 'px', Compact = true,
     Tooltip = 'Distance from the center before the crosshair starts'
-})
-_iwanttodiekillmenowimworthless:AddSlider('CrossLength', { 
-    Text = 'length', 
-    Default = _G.X.len, 
+}):AddSlider('CrossLength', {
+    Text = 'length',
+    Default = _G.X.len,
     Min = 1, Max = 500, Rounding = 0, Suffix = 'px', Compact = true,
     Tooltip = 'The size/length of the crosshair lines'
 })
-_iwanttodiekillmenowimworthless:AddSlider('CrossThickness', { 
-    Text = 'thickness', 
-    Default = _G.X.thick, 
+_iwanttodiekillmenowimworthless:AddSlider('CrossThickness', {
+    Text = 'thickness',
+    Default = _G.X.thick,
     Min = 1, Max = 10, Rounding = 0, Suffix = 'px', Compact = true,
     Tooltip = 'How thick the lines are'
-})
-_iwanttodiekillmenowimworthless:AddSlider('CrossLerp', { 
-    Text = 'lerp', 
-    Default = _G.X.lerp, 
+}):AddSlider('CrossLerp', {
+    Text = 'lerp',
+    Default = _G.X.lerp,
     Min = 1, Max = 10, Rounding = 1, Suffix = 'x', Compact = true,
     Tooltip = 'Smoothness of the crosshair when following the target'
 })
@@ -5886,14 +5883,13 @@ X_cs:AddToggle('CrossFollowMouse', {
     Tooltip = 'Makes the crosshair follow your mouse cursor'
 })
 X_cs:AddSlider('CrossMouseSpeed', {
-    Text = 'mouse speed',
+    Text = 'mouse',
     Default = _G.X.mspd,
     Min = 0.05, Max = 1, Rounding = 2,
     Compact = true,
     Tooltip = 'How fast the crosshair follows the mouse. 1 = instant'
-})
-X_cs:AddSlider('CrossFollowSpeed', {
-    Text = 'follow speed',
+}):AddSlider('CrossFollowSpeed', {
+    Text = 'follow',
     Default = _G.X.fspd,
     Min = 0.05, Max = 1, Rounding = 2,
     Compact = true,
@@ -9019,16 +9015,19 @@ function ImageESP_LoadAsset(path)
     return nil
 end
 
+function ImageESP_FindRoot(char)
+    if not char then return nil end
+    return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("LowerTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso") or char.PrimaryPart
+end
+
 function ImageESP_Create(plr, img)
     if not plr.Character then return end
     if ImageESP_Objects[plr.UserId] then return end
 
-    local torso = plr.Character:FindFirstChild("LowerTorso") or plr.Character:FindFirstChild("HumanoidRootPart")
+    local torso = ImageESP_FindRoot(plr.Character)
     if not torso then return end
 
-    local hum = plr.Character:FindFirstChild("Humanoid")
-    local hipHeight = hum and hum.HipHeight or 2
-    local size = ImageESP_Config.Size * hipHeight * ImageESP_Config.HeightScale
+    local size = ImageESP_Config.Size * 2 * ImageESP_Config.HeightScale
     local width = size * ImageESP_Config.AspectRatio.X / ImageESP_Config.AspectRatio.Y
 
     local part = Instance.new("Part")
@@ -9065,21 +9064,40 @@ function ImageESP_UpdatePositions()
     local cam = workspace.CurrentCamera
     if not cam then return end
     local camPos = cam.CFrame.Position
-    local maxDist = ImageESP_Config.MaxDistance
+    local off = ImageESP_Config.Offset
 
     for uid, data in pairs(ImageESP_Objects) do
-        if not data.part or not data.part.Parent then
-            ImageESP_Objects[uid] = nil
-        elseif not data.torso or not data.torso.Parent then
-            if data.part then data.part:Destroy() end
+        if not data.part then
             ImageESP_Objects[uid] = nil
         else
-            local delta = data.torso.Position - camPos
-            if delta.Magnitude > maxDist then
+            local torso = data.torso
+            if not torso or not torso.Parent then
+                -- streamed out or respawned: look again instead of dropping the player
+                torso = data.player and ImageESP_FindRoot(data.player.Character)
+                data.torso = torso
+            end
+            if not torso then
                 if data.part.Parent then data.part.Parent = nil end
             else
                 if not data.part.Parent then data.part.Parent = workspace end
-                data.part.CFrame = CFrame.new(data.torso.Position + ImageESP_Config.Offset, camPos)
+                local pos = torso.Position
+                if pos.X == pos.X then
+                    data.part.CFrame = CFrame.new(pos + off, camPos)
+                end
+            end
+        end
+    end
+
+    -- make sure every nearby player has an image (late spawns, streaming)
+    local now = os.clock()
+    if not ImageESP_LastSweep or now - ImageESP_LastSweep > 0.5 then
+        ImageESP_LastSweep = now
+        local img = ImageESP_LoadAsset(ImageESP_GetPath())
+        if img then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= LocalPlayer and plr.Character and not ImageESP_Objects[plr.UserId] then
+                    ImageESP_Create(plr, img)
+                end
             end
         end
     end
@@ -14122,12 +14140,7 @@ _50:LoadAutoloadConfig()
 task.wait(1)
 
 pcall(function()
-    setfflag("DebugRunParallelLuaOnMainThread", "true")
-    setfflag("FFlagUserEnablePlayerCharacterDestroyBehavior", "true")
-    setfflag("FIntRenderShadowIntensity", 0)
-    setfflag("DFIntCSGLevelOfDetailSwitchingDistance", 0)
-    setfflag("FIntTaskSchedulerAutoThreadLimit", "6")
-    setfflag("DFIntConnectionMTUSize", "1472")
+    setfflag("DebugRunParallelLuaOnMainThread", "false")
 end)
 
 local _104 = {
@@ -20094,6 +20107,9 @@ do -- Tact Restock
             end
         end
 
+        if _LoadoutScanAt and os.clock() - _LoadoutScanAt < 120 then return nil end
+        _LoadoutScanAt = os.clock()
+
         local best, bestDepth = nil, math.huge
         for _, obj in ipairs(ReplicatedStorage2:GetDescendants()) do
             if isRemote(obj) and nameMatchesLoadout(obj.Name) then
@@ -20440,7 +20456,7 @@ do -- Tact Restock
             ensureBackpackWatch()
             watchContainer(char)
             rescanTools()
-            for _, delaySec in ipairs({ 0.25, 0.6, 1.2, 2.0 }) do
+            for _, delaySec in ipairs({ 0.6, 2.0 }) do
                 task.delay(delaySec, function()
                     if gen ~= generation2 then
                         return
@@ -23020,7 +23036,17 @@ function isOnScreen(position)
            position.Y > -screenPadding and position.Y < screenSize.Y + screenPadding
 end
 
+SkeletonJointCache = setmetatable({}, { __mode = "k" })
+
 function getJoints(character)
+    local cached = SkeletonJointCache[character]
+    if cached then
+        local valid = true
+        for _, part in pairs(cached) do
+            if not part.Parent then valid = false break end
+        end
+        if valid and next(cached) then return cached end
+    end
     local joints = {}
     for _, partName in ipairs(partNames) do
         local part = character:FindFirstChild(partName)
@@ -23028,6 +23054,7 @@ function getJoints(character)
             joints[partName] = part
         end
     end
+    SkeletonJointCache[character] = joints
     return joints
 end
 
@@ -23106,7 +23133,7 @@ function updateSkeleton(player)
     local rootPart = character:FindFirstChild("HumanoidRootPart")
     if rootPart then
         local rootPos, onScreen = camera:WorldToViewportPoint(rootPart.Position)
-        if not onScreen or not isOnScreen(rootPos) then
+        if rootPos.Z <= 0 or not isOnScreen(rootPos) then
             hideSkeleton(player)
             return
         end
@@ -23132,7 +23159,7 @@ function updateSkeleton(player)
             local pos1, onScreen1 = camera:WorldToViewportPoint(part1.Position)
             local pos2, onScreen2 = camera:WorldToViewportPoint(part2.Position)
 
-            if (onScreen1 or onScreen2) and (isOnScreen(pos1) or isOnScreen(pos2)) then
+            if pos1.Z > 0 and pos2.Z > 0 and (isOnScreen(pos1) or isOnScreen(pos2)) then
                 line.From = Vector2.new(pos1.X, pos1.Y)
                 line.To = Vector2.new(pos2.X, pos2.Y)
                 line.Color = color
@@ -23727,22 +23754,18 @@ function updateBoxESP(player, boxData)
         local cf = part.CFrame
         local sz = part.Size
         local hx, hy, hz = sz.X * 0.5, sz.Y * 0.5, sz.Z * 0.5
-        local corners = {
-            cf * Vector3.new(hx, hy, hz),
-            cf * Vector3.new(-hx, hy, hz),
-            cf * Vector3.new(hx, -hy, hz),
-            cf * Vector3.new(-hx, -hy, hz),
-            cf * Vector3.new(hx, hy, -hz),
-            cf * Vector3.new(-hx, hy, -hz),
-            cf * Vector3.new(hx, -hy, -hz),
-            cf * Vector3.new(-hx, -hy, -hz),
-        }
-        for j = 1, 8 do
-            local sp = camera:WorldToViewportPoint(corners[j])
-            if sp.X < minX then minX = sp.X end
-            if sp.Y < minY then minY = sp.Y end
-            if sp.X > maxX then maxX = sp.X end
-            if sp.Y > maxY then maxY = sp.Y end
+        for j = 0, 7 do
+            local sp = camera:WorldToViewportPoint(cf * Vector3.new(
+                (j % 2 == 0) and hx or -hx,
+                (j % 4 < 2) and hy or -hy,
+                (j < 4) and hz or -hz))
+            -- a point behind the camera projects to a mirrored, wrong position
+            if sp.Z > 0 then
+                if sp.X < minX then minX = sp.X end
+                if sp.Y < minY then minY = sp.Y end
+                if sp.X > maxX then maxX = sp.X end
+                if sp.Y > maxY then maxY = sp.Y end
+            end
         end
     end
 
@@ -26771,28 +26794,28 @@ do
             if ba then return ba end
         end
 
+        if _AA_FullScanAt and os.clock() - _AA_FullScanAt < 30 then return nil end
+        _AA_FullScanAt = os.clock()
+
         local ba, bs = nil, -math.huge
+        local fallback = nil
         for _, v in ipairs(workspace:GetDescendants()) do
-            if _AA_validArmorName(v.Name) and v:FindFirstChild("ClickDetector") then
-                local sc = _AA_parsePrice(v)
-                if string.find(string.lower(v.Name), "full") then
-                    sc = sc + 100000
-                end
-                if sc > bs then
-                    bs = sc
-                    ba = v
-                end
-            end
-        end
-        if not ba then
-            for _, v in ipairs(workspace:GetDescendants()) do
-                if v:FindFirstChild("ClickDetector")
-                   and string.find(string.lower(v.Name), "armor") then
-                    return v
+            if v:FindFirstChild("ClickDetector") then
+                if _AA_validArmorName(v.Name) then
+                    local sc = _AA_parsePrice(v)
+                    if string.find(string.lower(v.Name), "full") then
+                        sc = sc + 100000
+                    end
+                    if sc > bs then
+                        bs = sc
+                        ba = v
+                    end
+                elseif not fallback and string.find(string.lower(v.Name), "armor") then
+                    fallback = v
                 end
             end
         end
-        return ba
+        return ba or fallback
     end
 
     function _AA_findBest()
