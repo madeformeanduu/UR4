@@ -1,16 +1,16 @@
-local InputService = game:GetService('UserInputService');
-local TextService = game:GetService('TextService');
-local CoreGui = game:GetService('CoreGui');
-local Teams = game:GetService('Teams');
-local Players = game:GetService('Players');
-local RunService = game:GetService('RunService')
-local TweenService = game:GetService('TweenService');
-local RenderStepped = RunService.RenderStepped;
-local LocalPlayer = Players.LocalPlayer;
-local Mouse = LocalPlayer:GetMouse();
-local HttpService = game:GetService('HttpService');
-local UserInputService = InputService;
-local ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
+InputService = game:GetService('UserInputService');
+TextService = game:GetService('TextService');
+CoreGui = game:GetService('CoreGui');
+Teams = game:GetService('Teams');
+Players = game:GetService('Players');
+RunService = game:GetService('RunService')
+TweenService = game:GetService('TweenService');
+RenderStepped = RunService.RenderStepped;
+LocalPlayer = Players.LocalPlayer;
+Mouse = LocalPlayer:GetMouse();
+HttpService = game:GetService('HttpService');
+UserInputService = InputService;
+ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
 
 local function DetectMobile()
     local ok, p = pcall(function()
@@ -20,9 +20,9 @@ local function DetectMobile()
     return (p:match('ios') or p:match('android') or p:match('ipad') or p:match('iphone')) ~= nil
 end
 
-local API_BASE        = "https://ur-4.vercel.app/api"
-local LogoAssetFolder = "woodie/assets/images"
-local LogoAssetPath   = LogoAssetFolder .. "/mainlogo.png"
+API_BASE        = "https://ur-4.vercel.app/api"
+LogoAssetFolder = "woodie/assets/images"
+LogoAssetPath   = LogoAssetFolder .. "/mainlogo.png"
 
 function _getSession()
     local S = getgenv and getgenv().__RAWR_SESSION
@@ -246,8 +246,8 @@ local Library = {
     ScreenGui = ScreenGui;
 };
 
-local RainbowStep = 0
-local Hue = 0
+RainbowStep = 0
+Hue = 0
 
 table.insert(Library.Signals, RenderStepped:Connect(function(Delta)
     RainbowStep = RainbowStep + Delta
@@ -1754,18 +1754,25 @@ do
                         return;
                     end;
 
+                    local Code = Input.KeyCode;
+
+                    if Key == 'Backspace' or (Key == 'MB1' and Library:IsMouseOverFrame(PickOuter)) then
+                        Key, Code = 'None', Enum.KeyCode.Unknown;
+                    end;
+
                     Break = true;
                     Picking = false;
 
                     DisplayLabel.Text = Key;
                     KeyPicker.Value = Key;
 
-                    Library:SafeCallback(KeyPicker.ChangedCallback, Input.KeyCode or Input.UserInputType)
-                    Library:SafeCallback(KeyPicker.Changed, Input.KeyCode or Input.UserInputType)
+                    Library:SafeCallback(KeyPicker.ChangedCallback, Code or Input.UserInputType)
+                    Library:SafeCallback(KeyPicker.Changed, Code or Input.UserInputType)
 
                     Library:AttemptSave();
 
                     Event:Disconnect();
+                    KeyPicker:Update();
                 end);
             elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame(PickOuter) then
                 ModeSelectOuter.Visible = true;
@@ -1775,6 +1782,25 @@ do
         Library:GiveSignal(InputService.InputBegan:Connect(function(Input)
             if InputService:GetFocusedTextBox() then
                 return;
+            end;
+
+            if (not Picking) and Input.KeyCode == Enum.KeyCode.Backspace and Library:IsMouseOverFrame(PickOuter) then
+                -- only when the box is really on screen
+                local Node = PickOuter;
+                while Node and Node:IsA('GuiObject') and Node.Visible do
+                    Node = Node.Parent;
+                end;
+
+                if Node and not Node:IsA('GuiObject') then
+                    KeyPicker.Value = 'None';
+                    KeyPicker.Toggled = false;
+                    DisplayLabel.Text = 'None';
+                    Library:SafeCallback(KeyPicker.ChangedCallback, Enum.KeyCode.Unknown);
+                    Library:SafeCallback(KeyPicker.Changed, Enum.KeyCode.Unknown);
+                    Library:AttemptSave();
+                    KeyPicker:Update();
+                    return;
+                end;
             end;
 
             if (not Picking) then
@@ -5056,14 +5082,822 @@ end;
 
 Players.PlayerAdded:Connect(OnPlayerChange);
 Players.PlayerRemoving:Connect(OnPlayerChange);
+-- ==================================================================
+-- 3D lyrics. One global table, no top level locals.
+-- ==================================================================
+RawrLyrics = {
+    Running = false, Ctx = nil, Groups = {}, Pool = {}, Glyphs = {}, Accents = {},
+    Rows = {}, Connections = {}, Turn = 0,
+    Defaults = {
+        Look = "Bricks", Layout = "Standing", Placement = "Around", Mode = "Centered",
+        Size = 1.8, Distance = 18, Height = 0, Offset = 0, Keep = 1, Depth = 1,
+        Material = "Brick", Animation = "Rise", Font = "GothamBlack",
+        Color = "Gradient", Color1 = "ff5fd2", Color2 = "4fb8ff",
+    },
+    Options = {},
+}
+for key, value in pairs(RawrLyrics.Defaults) do RawrLyrics.Options[key] = value end
+
+-- 5x5 pixel font, one number (0-31) per row, top to bottom
+for char, rows in ("A:14,17,31,17,17 B:30,17,30,17,30 C:15,16,16,16,15 D:30,17,17,17,30 E:31,16,30,16,31 "
+    .. "F:31,16,30,16,16 G:15,16,19,17,15 H:17,17,31,17,17 I:31,4,4,4,31 J:7,2,2,18,12 K:17,18,28,18,17 "
+    .. "L:16,16,16,16,31 M:17,27,21,17,17 N:17,25,21,19,17 O:14,17,17,17,14 P:30,17,30,16,16 "
+    .. "Q:14,17,21,18,13 R:30,17,30,18,17 S:15,16,14,1,30 T:31,4,4,4,4 U:17,17,17,17,14 V:17,17,17,10,4 "
+    .. "W:17,17,21,27,17 X:17,10,4,10,17 Y:17,10,4,4,4 Z:31,2,4,8,31 0:14,19,21,25,14 1:4,12,4,4,14 "
+    .. "2:30,1,14,16,31 3:30,1,14,1,30 4:18,18,31,2,2 5:31,16,30,1,30 6:14,16,30,17,14 7:31,1,2,4,4 "
+    .. "8:14,17,14,17,14 9:14,17,15,1,14 !:4,4,4,0,4 ?:14,1,6,0,4 .:0,0,0,0,4 ,:0,0,0,4,8 "
+    .. "':4,4,0,0,0 -:0,0,14,0,0 ^:4,0,12,16,14 ~:4,0,4,4,4"):gmatch("(%S):([%d,]+)") do
+    RawrLyrics.Glyphs[char] = {}
+    for value in rows:gmatch("%d+") do table.insert(RawrLyrics.Glyphs[char], tonumber(value)) end
+end
+
+-- accented letters are drawn as the base letter plus a mark brick (Spanish, French, German...)
+for base, list in pairs({
+    A = "ÀÁÂÃÄÅàáâãäåĄą", C = "ÇçĆć", E = "ÈÉÊËèéêëĘę", I = "ÌÍÎÏìíîï", N = "ÑñŃń",
+    O = "ÒÓÔÕÖØòóôõöø", U = "ÙÚÛÜùúûü", Y = "Ýýÿ", L = "Łł", S = "Śś", Z = "ŹźŻż",
+}) do
+    for _, code in utf8.codes(list) do
+        RawrLyrics.Accents[code] = { base, (code == 209 or code == 241) and "tilde" or "acute" }
+    end
+end
+
+-- text -> list of {glyph, mark}. Returns nil when the font cannot draw most of it.
+function RawrLyrics.Letters(text)
+    if not utf8.len(text) then return nil end
+    text = text:gsub("’", "'"):gsub("‘", "'"):gsub("—", "-"):gsub("–", "-"):gsub("…", "...")
+    local out, missing = {}, 0
+    for _, code in utf8.codes(text) do
+        if code == 191 then
+            table.insert(out, { "^" })
+        elseif code == 161 then
+            table.insert(out, { "~" })
+        elseif RawrLyrics.Accents[code] then
+            table.insert(out, { RawrLyrics.Accents[code][1], RawrLyrics.Accents[code][2] })
+        elseif code < 128 then
+            local char = string.char(code):upper()
+            if char ~= "^" and char ~= "~" and RawrLyrics.Glyphs[char] then table.insert(out, { char }) end
+        elseif code > 255 then
+            missing += 1
+        end
+    end
+    if missing > 0 and missing >= #out then return nil end
+    return out
+end
+
+function RawrLyrics.ColorAt(alpha)
+    local options = RawrLyrics.Options
+    if options.Color == "Rainbow" then
+        return Color3.fromHSV((os.clock() * 0.12 + alpha * 0.5) % 1, 0.75, 1)
+    elseif options.Color == "Theme" then
+        return RawrLyrics.Ctx.Library.AccentColor
+    end
+    local ok, first = pcall(Color3.fromHex, options.Color1)
+    first = ok and first or Color3.new(1, 1, 1)
+    if options.Color == "Solid" then return first end
+    local ok2, second = pcall(Color3.fromHex, options.Color2)
+    return first:Lerp(ok2 and second or Color3.new(1, 1, 1), math.clamp(alpha, 0, 1))
+end
+
+function RawrLyrics.Params()
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { workspace.CurrentCamera, game:GetService("Players").LocalPlayer.Character }
+    return params
+end
+
+-- where the next line goes: a CFrame whose front faces the player
+function RawrLyrics.Anchor(camera)
+    local options = RawrLyrics.Options
+    if RawrLyrics.Locked then return RawrLyrics.Locked end
+    local character = game:GetService("Players").LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local origin = root and root.Position or camera.CFrame.Position
+    local look = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
+    look = look.Magnitude > 0.01 and look.Unit or Vector3.new(0, 0, -1)
+    if options.Placement == "Around" then
+        RawrLyrics.Turn = RawrLyrics.Turn % 5 + 1
+        look = CFrame.Angles(0, math.rad(({ 0, -35, 35, -65, 65 })[RawrLyrics.Turn]), 0):VectorToWorldSpace(look)
+    end
+    local spot = origin + look * options.Distance
+    local hit = workspace:Raycast(spot + Vector3.new(0, 6, 0), Vector3.new(0, -80, 0), RawrLyrics.Params())
+    spot = Vector3.new(spot.X, hit and hit.Position.Y or origin.Y - 3, spot.Z)
+    return CFrame.lookAt(spot, spot + look)
+end
+
+function RawrLyrics.Take()
+    local part = table.remove(RawrLyrics.Pool)
+    if not part then
+        part = Instance.new("Part")
+        part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+        part.CastShadow = false
+    end
+    part.Material = Enum.Material[RawrLyrics.Options.Material]
+    part.Transparency = 1
+    return part
+end
+
+function RawrLyrics.Free(group)
+    for _, item in ipairs(group.Items) do
+        if item.Part then
+            item.Part.Parent = nil
+            table.insert(RawrLyrics.Pool, item.Part)
+        end
+    end
+    if group.Holder then group.Holder:Destroy() end
+end
+
+function RawrLyrics.Clear()
+    for _, group in ipairs(RawrLyrics.Groups) do RawrLyrics.Free(group) end
+    RawrLyrics.Groups = {}
+end
+
+-- retire the oldest groups, keeping the newest "keep" standing
+function RawrLyrics.Retire(keep)
+    local live = 0
+    for i = #RawrLyrics.Groups, 1, -1 do
+        local group = RawrLyrics.Groups[i]
+        if not group.Retired then
+            live += 1
+            if live > keep then group.Retired = os.clock() end
+        end
+    end
+end
+
+-- break words into rows, then screens of two rows
+function RawrLyrics.Screens(words, limit)
+    local screens, rows, row, length = {}, {}, {}, 0
+    for index, word in ipairs(words) do
+        local size = utf8.len(word.Text) or #word.Text
+        if #row > 0 and length + size + 1 > limit then
+            table.insert(rows, row)
+            row, length = {}, 0
+        end
+        if #rows == 2 then
+            table.insert(screens, rows)
+            rows = {}
+        end
+        table.insert(row, word)
+        length += size + 1
+    end
+    if #row > 0 then table.insert(rows, row) end
+    if #rows > 0 then table.insert(screens, rows) end
+    return screens
+end
+
+function RawrLyrics.BuildBricks(rows, camera)
+    local options = RawrLyrics.Options
+    local flat = options.Layout == "Flat"
+    local unit = options.Size / 5
+    local anchor = RawrLyrics.Anchor(camera)
+
+    -- measure first so words with unknown alphabets can fall back to text
+    local prepared, widest = {}, 1
+    for _, row in ipairs(rows) do
+        local entry = { Width = 0 }
+        for _, word in ipairs(row) do
+            local letters = RawrLyrics.Letters(word.Text)
+            if not letters then return false end
+            table.insert(entry, { Letters = letters, Time = word.Time })
+            entry.Width += (#letters + 1) * 6
+        end
+        widest = math.max(widest, entry.Width - 6)
+        table.insert(prepared, entry)
+    end
+
+    local group = { Items = {}, Born = os.clock() }
+    for rowIndex, row in ipairs(prepared) do
+        -- "front" of the anchor faces away from the player, so screen right is local +X
+        local x = -(row.Width - 6) * unit / 2
+        for _, word in ipairs(row) do
+            local count = 0
+            local function Brick(px, line, length, time)
+                local part = RawrLyrics.Take()
+                local target
+                if flat then
+                    part.Size = Vector3.new(unit * length * 0.96, unit * options.Depth, unit * 1.5)
+                    target = anchor * CFrame.new(px, unit * options.Depth / 2,
+                        (line - 3) * unit * 1.55 + (rowIndex - #prepared) * unit * 10)
+                else
+                    part.Size = Vector3.new(unit * length * 0.96, unit * 0.96, unit * options.Depth * 1.5)
+                    target = anchor * CFrame.new(px, (5.5 - line + (#prepared - rowIndex) * 7) * unit, 0)
+                end
+                part.CFrame = target
+                part.Parent = camera
+                count += 1
+                table.insert(group.Items, {
+                    Part = part, Target = target, Time = time,
+                    Mix = (px + widest * unit / 2) / (widest * unit),
+                    Shade = 1 - math.max(line - 1, 0) * 0.06,
+                })
+            end
+
+            for _, letter in ipairs(word.Letters) do
+                local glyph = RawrLyrics.Glyphs[letter[1]]
+                for line = 1, 5 do
+                    local column = 0
+                    while column < 5 do
+                        if bit32.btest(glyph[line], bit32.rshift(16, column)) then
+                            local length = 1
+                            while column + length < 5 and bit32.btest(glyph[line], bit32.rshift(16, column + length)) do
+                                length += 1
+                            end
+                            Brick(x + (column + length / 2) * unit, line, length, word.Time + (5 - line) * 30 + count * 2)
+                            column += length
+                        else
+                            column += 1
+                        end
+                    end
+                end
+                if letter[2] == "tilde" then
+                    Brick(x + 2.5 * unit, -0.3, 3, word.Time + 150)
+                elseif letter[2] == "acute" then
+                    Brick(x + 3 * unit, -0.3, 1, word.Time + 150)
+                end
+                x += unit * 6
+            end
+            x += unit * 6
+        end
+    end
+    table.insert(RawrLyrics.Groups, group)
+    return true
+end
+
+function RawrLyrics.BuildText(rows, camera)
+    local options = RawrLyrics.Options
+    local ok, font = pcall(function() return Enum.Font[options.Font] end)
+    font = ok and font or Enum.Font.GothamBlack
+    local follow = options.Mode == "Centered" and not RawrLyrics.Locked
+    local height = follow and 1.4 * options.Size / 1.8 or options.Size
+
+    local measured, width = {}, 0
+    for _, row in ipairs(rows) do
+        local entry = { Width = -height * 0.3 }
+        for _, word in ipairs(row) do
+            local size = game:GetService("TextService"):GetTextSize(word.Text, 100, font, Vector2.new(10000, 1000))
+            local w = size.X / 100 * height * 1.05
+            table.insert(entry, { Word = word, Width = w, X = entry.Width + height * 0.3 })
+            entry.Width += w + height * 0.3
+        end
+        width = math.max(width, entry.Width)
+        table.insert(measured, entry)
+    end
+    local totalW, totalH = width + height * 2, #measured * height + height * 2
+
+    local part = Instance.new("Part")
+    part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+    part.Transparency, part.Size = 1, Vector3.new(0.1, 0.1, 0.1)
+
+    local group = { Items = {}, Born = os.clock(), Holder = part, Follow = follow }
+    if not follow then
+        group.Base = (RawrLyrics.Anchor(camera) * CFrame.new(0, totalH / 2 + options.Height, 0)).Position
+    end
+    part.Position = group.Base or camera.CFrame.Position + camera.CFrame.LookVector * 13
+
+    local gui = Instance.new("BillboardGui")
+    gui.Size = UDim2.fromScale(totalW, totalH)
+    gui.AlwaysOnTop = follow
+    gui.LightInfluence = 0
+    gui.ClipsDescendants = false
+    gui.Adornee = part
+    gui.Parent = part
+
+    for rowIndex, row in ipairs(measured) do
+        for _, item in ipairs(row) do
+            local left = (totalW - row.Width) / 2 + item.X
+            local entry = {
+                Time = item.Word.Time,
+                CX = (left + item.Width / 2) / totalW,
+                CY = (height * (rowIndex - 0.5) + height) / totalH,
+                W = item.Width / totalW, H = height / totalH,
+                Mix = (left - height) / math.max(width, 0.1),
+                Mix2 = (left + item.Width - height) / math.max(width, 0.1),
+            }
+            for _, name in ipairs({ "Shadow", "Label" }) do
+                local label = Instance.new("TextLabel")
+                label.AnchorPoint = Vector2.new(0.5, 0.5)
+                label.BackgroundTransparency = 1
+                label.Font = font
+                label.TextScaled = true
+                label.Text = item.Word.Text
+                label.TextTransparency = 1
+                label.ZIndex = name == "Label" and 2 or 1
+                label.TextColor3 = name == "Label" and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
+                label.Position = UDim2.fromScale(entry.CX, entry.CY)
+                label.Size = UDim2.fromScale(entry.W, entry.H)
+                label.Parent = gui
+                entry[name] = label
+            end
+            entry.Gradient = Instance.new("UIGradient")
+            entry.Gradient.Parent = entry.Label
+            table.insert(group.Items, entry)
+        end
+    end
+    part.Parent = camera
+    table.insert(RawrLyrics.Groups, group)
+end
+
+-- every message and lyric goes through here so the chosen style is always used
+function RawrLyrics.Show(rows, camera)
+    local options = RawrLyrics.Options
+    local keep = (options.Look == "Bricks" and options.Placement == "Around" and not RawrLyrics.Locked) and options.Keep or 0
+    RawrLyrics.Retire(keep)
+    if options.Look == "Bricks" and RawrLyrics.BuildBricks(rows, camera) then return end
+    RawrLyrics.BuildText(rows, camera)
+end
+
+function RawrLyrics.Animate(group, camera, ms)
+    local leaving = group.Retired and math.clamp((os.clock() - group.Retired) / 0.45, 0, 1) or 0
+    if leaving >= 1 then return false end
+    local style = RawrLyrics.Options.Animation
+    local rainbow = RawrLyrics.Options.Color == "Rainbow" or RawrLyrics.Options.Color == "Theme"
+
+    if group.Holder then
+        local base = group.Follow and camera.CFrame:PointToWorldSpace(Vector3.new(0, -3 + RawrLyrics.Options.Height, -13)) or group.Base
+        group.Holder.Position = base + Vector3.new(0, leaving * leaving, 0)
+        for _, word in ipairs(group.Items) do
+            local t = group.Retired and (word.T or 0) or math.clamp((ms - word.Time + 120) / 300, 0, 1)
+            word.T = t
+            local eased = 1 - (1 - t) ^ 3
+            local alpha = eased * (1 - leaving)
+            local shift = style == "Fade" and 0 or (1 - eased) * word.H * (style == "Drop" and -0.8 or 0.8)
+            word.Label.Position = UDim2.fromScale(word.CX, word.CY + shift)
+            word.Shadow.Position = UDim2.fromScale(word.CX + word.H * 0.03, word.CY + shift + word.H * 0.07)
+            word.Label.TextTransparency = 1 - alpha
+            word.Shadow.TextTransparency = 1 - alpha * 0.55
+            word.Gradient.Color = ColorSequence.new(RawrLyrics.ColorAt(word.Mix), RawrLyrics.ColorAt(word.Mix2))
+        end
+        return true
+    end
+
+    local parts, frames = {}, {}
+    for _, brick in ipairs(group.Items) do
+        local t = group.Retired and (brick.T or 0) or math.clamp((ms - brick.Time + 120) / 280, 0, 1)
+        local part = brick.Part
+        local alpha = t <= 0 and 1 or math.max(leaving, style == "Fade" and 1 - t or 0)
+        if brick.Alpha ~= alpha then
+            brick.Alpha = alpha
+            part.Transparency = alpha
+        end
+        if rainbow or not brick.Painted then
+            brick.Painted = true
+            local color = RawrLyrics.ColorAt(brick.Mix)
+            part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
+        end
+        -- only move bricks that are still animating
+        if brick.T ~= t or leaving > 0 then
+            brick.T = t
+            local eased = 1 - (1 - t) ^ 3
+            local offset = style == "Drop" and (1 - eased) * 6 or style == "Rise" and -(1 - eased) * 2.5 or 0
+            table.insert(parts, part)
+            table.insert(frames, brick.Target + Vector3.new(0, offset - leaving * leaving * 3, 0))
+        end
+    end
+    if #parts > 0 then workspace:BulkMoveTo(parts, frames, Enum.BulkMoveMode.FireCFrameChanged) end
+    return true
+end
+
+function RawrLyrics.Words(line, finish)
+    local words = {}
+    if line.Words then
+        local joining = false
+        for _, part in ipairs(line.Words) do
+            local text = part.Text:match("^%s*(.-)%s*$")
+            if text ~= "" then
+                if joining and words[#words] and not part.Text:match("^%s") then
+                    words[#words].Text ..= text
+                else
+                    table.insert(words, { Text = text, Time = part.Time })
+                end
+                joining = not part.Text:match("%s$")
+            else
+                joining = false
+            end
+        end
+        return words
+    end
+    for text in line.Text:gmatch("%S+") do table.insert(words, { Text = text }) end
+    local step = math.min((finish - line.Time) * 0.5, #words * 450) / math.max(#words, 1)
+    for i, word in ipairs(words) do word.Time = line.Time + (i - 1) * step end
+    return words
+end
+
+-- steady song clock: small corrections from polling never move it backwards (stops flicker)
+function RawrLyrics.Clock(track, dt)
+    local reported = track.Progress
+    if track.IsPlaying then reported = math.min(reported + (tick() - track.UpdatedAt) * 1000, track.Duration) end
+    if not RawrLyrics.Time or math.abs(reported - RawrLyrics.Time) > 1500 then
+        if RawrLyrics.Time then RawrLyrics.Seeked = true end
+        RawrLyrics.Time = reported
+    elseif track.IsPlaying then
+        RawrLyrics.Time += math.max(0, dt * 1000 + (reported - RawrLyrics.Time) * math.min(dt * 2, 1))
+    end
+    return RawrLyrics.Time
+end
+
+function RawrLyrics.Reset()
+    RawrLyrics.Clear()
+    RawrLyrics.Key, RawrLyrics.Pending, RawrLyrics.StatusAt = nil, nil, nil
+end
+
+function RawrLyrics.Message(text, camera, ms)
+    local words = {}
+    for word in text:gmatch("%S+") do table.insert(words, { Text = word, Time = ms }) end
+    RawrLyrics.Pending = nil
+    RawrLyrics.Show(RawrLyrics.Screens(words, 12)[1], camera)
+end
+
+function RawrLyrics.Update(dt)
+    local camera, ctx = workspace.CurrentCamera, RawrLyrics.Ctx
+    if not camera then return end
+    local track = ctx.Track()
+    local id = track and track.TrackId or ""
+    if id ~= RawrLyrics.Track then
+        RawrLyrics.Track, RawrLyrics.Time, RawrLyrics.Changed = id, nil, os.clock()
+        RawrLyrics.Key, RawrLyrics.Pending = nil, nil
+        RawrLyrics.Retire(0)
+        if track then ctx.Load(track) end
+    end
+
+    local ms = track and RawrLyrics.Clock(track, dt) + RawrLyrics.Options.Offset or 0
+    if RawrLyrics.Seeked then
+        RawrLyrics.Seeked, RawrLyrics.Key, RawrLyrics.Pending = false, nil, nil
+        RawrLyrics.Retire(0)
+    end
+
+    local cached = track and ctx.Cache(id)
+    local status, lines
+    if not track then
+        status = "No song playing"
+    elseif not cached then
+        -- short delay so cached songs never flash a loading message
+        if os.clock() - RawrLyrics.Changed > 0.5 then status = "Loading lyrics..." end
+    elseif cached.Instrumental then
+        status = "Instrumental"
+    elseif cached.HasSynced then
+        lines = cached.Parsed
+    elseif (cached.Plain or "") ~= "" then
+        if not cached.Estimated then
+            local texts = {}
+            for raw in cached.Plain:gmatch("[^\r\n]+") do
+                if raw:match("%S") then table.insert(texts, raw) end
+            end
+            cached.Estimated = {}
+            for i, text in ipairs(texts) do
+                cached.Estimated[i] = { Time = track.Duration * (0.05 + 0.9 * (i - 1) / #texts), Text = text }
+            end
+        end
+        lines = cached.Estimated
+    else
+        status = "No lyrics found"
+    end
+
+    if status then
+        if RawrLyrics.Key ~= status then
+            RawrLyrics.Key, RawrLyrics.StatusAt = status, os.clock()
+            RawrLyrics.Message(status, camera, ms)
+        elseif os.clock() - RawrLyrics.StatusAt > 5 then
+            RawrLyrics.Retire(0)
+        end
+    elseif lines then
+        local index
+        for i, line in ipairs(lines) do
+            if line.Time > ms + 120 then break end
+            index = i
+        end
+        local line = index and lines[index]
+        -- ignore tiny backward jumps
+        if line and RawrLyrics.Key ~= line then
+            RawrLyrics.Key = line
+            local finish = lines[index + 1] and lines[index + 1].Time or line.Time + 5000
+            local words = RawrLyrics.Words(line, finish)
+            RawrLyrics.Pending = { Screens = RawrLyrics.Screens(words, 12), Finish = finish }
+            if #words == 0 then RawrLyrics.Retire(0) end
+        end
+        local pending = RawrLyrics.Pending
+        if pending and pending.Screens[1] and ms + 120 >= pending.Screens[1][1][1].Time then
+            RawrLyrics.Show(table.remove(pending.Screens, 1), camera)
+        end
+        if pending and ms > pending.Finish + 3000 then RawrLyrics.Retire(0) end
+    end
+
+    for i = #RawrLyrics.Groups, 1, -1 do
+        local group = RawrLyrics.Groups[i]
+        -- anything already on screen after a rebuild or message finishes its entrance
+        if not RawrLyrics.Animate(group, camera, status and ms + (os.clock() - group.Born) * 1000 or ms) then
+            RawrLyrics.Free(group)
+            table.remove(RawrLyrics.Groups, i)
+        end
+    end
+end
+
+function RawrLyrics.Enable(on)
+    on = on and true or false
+    if on == RawrLyrics.Running or not RawrLyrics.Ctx then return end
+    RawrLyrics.Running = on
+    local run = game:GetService("RunService")
+    if not on then
+        run:UnbindFromRenderStep("RawrLyrics")
+        RawrLyrics.Clear()
+        for _, part in ipairs(RawrLyrics.Pool) do part:Destroy() end
+        RawrLyrics.Pool = {}
+    else
+        RawrLyrics.Reset()
+        RawrLyrics.Track = nil
+        run:BindToRenderStep("RawrLyrics", Enum.RenderPriority.Camera.Value + 1, function(dt)
+            local ok, err = pcall(RawrLyrics.Update, dt)
+            if not ok then
+                warn("[Spotify] 3D lyrics error: " .. tostring(err))
+                RawrLyrics.Enable(false)
+                RawrLyrics.Refresh()
+            end
+        end)
+    end
+    RawrLyrics.Refresh()
+end
+
+-- drag a marker over the world, release the left button to lock the lyrics there
+function RawrLyrics.StopPlacing()
+    for _, connection in ipairs(RawrLyrics.Connections) do connection:Disconnect() end
+    RawrLyrics.Connections = {}
+    if RawrLyrics.Marker then RawrLyrics.Marker:Destroy() RawrLyrics.Marker = nil end
+end
+
+function RawrLyrics.StartPlacing()
+    RawrLyrics.StopPlacing()
+    local input = game:GetService("UserInputService")
+    local marker = Instance.new("Part")
+    marker.Anchored, marker.CanCollide, marker.CanQuery = true, false, false
+    marker.Size, marker.Material, marker.Transparency = Vector3.new(10, 0.3, 1.5), Enum.Material.Neon, 0.35
+    marker.Color = RawrLyrics.Ctx.Library.AccentColor
+    marker.Parent = workspace.CurrentCamera
+    RawrLyrics.Marker = marker
+    local dragging, target = false, nil
+
+    table.insert(RawrLyrics.Connections, game:GetService("RunService").RenderStepped:Connect(function()
+        local camera, mouse = workspace.CurrentCamera, input:GetMouseLocation()
+        local ray = camera:ViewportPointToRay(mouse.X, mouse.Y)
+        local hit = workspace:Raycast(ray.Origin, ray.Direction * 500, RawrLyrics.Params())
+        if not hit then return end
+        local look = (hit.Position - camera.CFrame.Position) * Vector3.new(1, 0, 1)
+        look = look.Magnitude > 0.01 and look.Unit or Vector3.new(0, 0, -1)
+        target = CFrame.lookAt(hit.Position, hit.Position + look)
+        marker.CFrame = target
+    end))
+    table.insert(RawrLyrics.Connections, input.InputBegan:Connect(function(key, processed)
+        if key.UserInputType == Enum.UserInputType.MouseButton2 then
+            RawrLyrics.StopPlacing()
+        elseif not processed and (key.UserInputType == Enum.UserInputType.MouseButton1 or key.UserInputType == Enum.UserInputType.Touch) then
+            dragging = true
+        end
+    end))
+    table.insert(RawrLyrics.Connections, input.InputEnded:Connect(function(key)
+        if dragging and target and (key.UserInputType == Enum.UserInputType.MouseButton1 or key.UserInputType == Enum.UserInputType.Touch) then
+            RawrLyrics.Locked = target
+            RawrLyrics.StopPlacing()
+            RawrLyrics.Reset()
+            RawrLyrics.Refresh()
+        end
+    end))
+end
+
+function RawrLyrics.Save()
+    pcall(function()
+        writefile(RawrLyrics.Ctx.Folder .. "/lyrics3d.json", game:GetService("HttpService"):JSONEncode(RawrLyrics.Options))
+    end)
+end
+
+function RawrLyrics.Refresh()
+    for _, row in ipairs(RawrLyrics.Rows) do
+        row.Frame.Visible = not row.When or row.When()
+        if row.Show then row.Show() end
+    end
+end
+
+function RawrLyrics.Changed_(rebuild)
+    if rebuild and RawrLyrics.Running then RawrLyrics.Reset() end
+    RawrLyrics.Refresh()
+    RawrLyrics.Save()
+end
+
+function RawrLyrics.Frame(height, when, show)
+    local ctx = RawrLyrics.Ctx
+    local frame = ctx.New("TextButton", {
+        Name = "\0", Parent = ctx.Items["SettingsScroll"], LayoutOrder = #RawrLyrics.Rows,
+        Size = UDim2.new(1, -6, 0, height), AutoButtonColor = false, Text = "",
+        BackgroundColor3 = ctx.Library.BackgroundColor, BorderColor3 = ctx.Library.OutlineColor,
+        BorderMode = Enum.BorderMode.Inset, ZIndex = 3,
+    }, { BackgroundColor3 = "BackgroundColor", BorderColor3 = "OutlineColor" })
+    table.insert(RawrLyrics.Rows, { Frame = frame, When = when, Show = show })
+    return frame
+end
+
+function RawrLyrics.Label(parent, text, align)
+    local ctx = RawrLyrics.Ctx
+    return ctx.New("TextLabel", {
+        Name = "\0", Parent = parent, Font = ctx.Library.Font, TextSize = 13, Text = text,
+        Position = UDim2.new(0, 6, 0, 0), Size = UDim2.new(1, -12, 0, 20), BackgroundTransparency = 1,
+        TextXAlignment = align or Enum.TextXAlignment.Left, TextColor3 = ctx.Library.FontColor, ZIndex = 4,
+    }, { TextColor3 = "FontColor" })
+end
+
+function RawrLyrics.Header(text, when)
+    RawrLyrics.Label(RawrLyrics.Frame(20, when), "— " .. text .. " —", Enum.TextXAlignment.Center)
+end
+
+function RawrLyrics.Button(text, callback, when)
+    local frame = RawrLyrics.Frame(20, when)
+    RawrLyrics.Label(frame, text, Enum.TextXAlignment.Center)
+    RawrLyrics.Ctx.Connect(frame.MouseButton1Click, callback)
+end
+
+-- left click: next, right click: previous
+function RawrLyrics.Choice(name, key, choices, when)
+    local value
+    local function Index()
+        for i, choice in ipairs(choices) do
+            if choice[2] == RawrLyrics.Options[key] then return i end
+        end
+        return 1
+    end
+    local frame = RawrLyrics.Frame(20, when, function() value.Text = "< " .. choices[Index()][1] .. " >" end)
+    RawrLyrics.Label(frame, name)
+    value = RawrLyrics.Label(frame, "", Enum.TextXAlignment.Right)
+    local function Cycle(step)
+        RawrLyrics.Options[key] = choices[(Index() - 1 + step) % #choices + 1][2]
+        RawrLyrics.Changed_(true)
+    end
+    RawrLyrics.Ctx.Connect(frame.MouseButton1Click, function() Cycle(1) end)
+    RawrLyrics.Ctx.Connect(frame.MouseButton2Click, function() Cycle(-1) end)
+end
+
+-- draggable bar; "set" receives 0..1
+function RawrLyrics.Bar(parent, y, set, done)
+    local ctx, input = RawrLyrics.Ctx, game:GetService("UserInputService")
+    local bar = ctx.New("TextButton", {
+        Name = "\0", Parent = parent, Text = "", AutoButtonColor = false,
+        Position = UDim2.new(0, 6, 0, y), Size = UDim2.new(1, -12, 0, 8),
+        BackgroundColor3 = Color3.fromRGB(60, 60, 60), BorderSizePixel = 0, ZIndex = 4,
+    })
+    ctx.Connect(bar.InputBegan, function(key)
+        local touch = key.UserInputType == Enum.UserInputType.Touch
+        if key.UserInputType ~= Enum.UserInputType.MouseButton1 and not touch then return end
+        local scroll = ctx.Items["SettingsScroll"]
+        scroll.ScrollingEnabled = false
+        repeat
+            local x = touch and key.Position.X or input:GetMouseLocation().X
+            set(math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1))
+            game:GetService("RunService").RenderStepped:Wait()
+        until (touch and key.UserInputState == Enum.UserInputState.End)
+            or (not touch and not input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
+        scroll.ScrollingEnabled = true
+        done()
+    end)
+    return bar
+end
+
+function RawrLyrics.Slider(name, key, low, high, step, unit, when)
+    local value, fill
+    local frame = RawrLyrics.Frame(32, when, function()
+        value.Text = tostring(RawrLyrics.Options[key]) .. unit
+        fill.Size = UDim2.fromScale(math.clamp((RawrLyrics.Options[key] - low) / (high - low), 0, 1), 1)
+    end)
+    RawrLyrics.Label(frame, name)
+    value = RawrLyrics.Label(frame, "", Enum.TextXAlignment.Right)
+    local bar = RawrLyrics.Bar(frame, 20, function(alpha)
+        local raw = low + math.floor((high - low) * alpha / step + 0.5) * step
+        RawrLyrics.Options[key] = math.floor(raw * 10 + 0.5) / 10
+        RawrLyrics.Refresh()
+    end, function() RawrLyrics.Changed_(true) end)
+    fill = RawrLyrics.Ctx.New("Frame", {
+        Name = "\0", Parent = bar, BorderSizePixel = 0, ZIndex = 5,
+        BackgroundColor3 = RawrLyrics.Ctx.Library.AccentColor,
+    }, { BackgroundColor3 = "AccentColor" })
+end
+
+-- custom color picker: click to open hue / saturation / brightness bars
+function RawrLyrics.Picker(name, key, when)
+    local ctx, open, hsv = RawrLyrics.Ctx, false, { 0, 0, 1 }
+    local swatch, bars, frame = nil, {}, nil
+    frame = RawrLyrics.Frame(20, when, function()
+        local ok, color = pcall(Color3.fromHex, RawrLyrics.Options[key])
+        swatch.BackgroundColor3 = ok and color or Color3.new(1, 1, 1)
+        frame.Size = UDim2.new(1, -6, 0, open and 62 or 20)
+        for _, bar in ipairs(bars) do bar.Visible = open end
+    end)
+    frame.ClipsDescendants = true
+    RawrLyrics.Label(frame, name)
+    swatch = ctx.New("Frame", {
+        Name = "\0", Parent = frame, Position = UDim2.new(1, -36, 0, 4), Size = UDim2.new(0, 30, 0, 11),
+        BorderColor3 = Color3.new(0, 0, 0), ZIndex = 4,
+    })
+    for i = 1, 3 do
+        local bar = RawrLyrics.Bar(frame, 22 + (i - 1) * 13, function(alpha)
+            hsv[i] = alpha
+            RawrLyrics.Options[key] = Color3.fromHSV(hsv[1], hsv[2], hsv[3]):ToHex()
+            RawrLyrics.Refresh()
+        end, function() RawrLyrics.Changed_(true) end)
+        bar.BackgroundColor3 = Color3.new(1, 1, 1)
+        local points = {}
+        for p = 0, 6 do
+            points[p + 1] = ColorSequenceKeypoint.new(p / 6, i == 1 and Color3.fromHSV(p / 6, 1, 1)
+                or i == 2 and Color3.fromHSV(0, p / 6, 1) or Color3.fromHSV(0, 0, p / 6))
+        end
+        local gradient = Instance.new("UIGradient")
+        gradient.Color = ColorSequence.new(points)
+        gradient.Parent = bar
+        table.insert(bars, bar)
+    end
+    ctx.Connect(frame.MouseButton1Click, function()
+        open = not open
+        local ok, color = pcall(Color3.fromHex, RawrLyrics.Options[key])
+        if ok then hsv[1], hsv[2], hsv[3] = color:ToHSV() end
+        RawrLyrics.Refresh()
+    end)
+end
+
+function RawrLyrics.Setup(ctx)
+    if RawrLyrics.Running then RawrLyrics.Enable(false) end
+    RawrLyrics.Ctx, RawrLyrics.Rows, RawrLyrics.Locked = ctx, {}, nil
+    pcall(function()
+        local saved = game:GetService("HttpService"):JSONDecode(readfile(ctx.Folder .. "/lyrics3d.json"))
+        for key, value in pairs(saved) do
+            if type(value) == type(RawrLyrics.Defaults[key]) then RawrLyrics.Options[key] = value end
+        end
+    end)
+
+    ctx.Items["SettingsTab"] = ctx.New("TextButton", {
+        Name = "\0", Font = ctx.Library.Font, TextSize = 14, Parent = ctx.Items["LyricsFrame"],
+        TextColor3 = ctx.Inactive, Text = "Setup", BackgroundTransparency = 1, AutoButtonColor = false,
+        TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.75, 0, 0, 6),
+        Size = UDim2.new(0.25, -8, 0, 14), BorderSizePixel = 0, ZIndex = 2,
+    })
+    ctx.Items["SettingsScroll"] = ctx.New("ScrollingFrame", {
+        Name = "\0", Parent = ctx.Items["LyricsFrame"], Position = UDim2.new(0, 8, 0, 28),
+        Size = UDim2.new(1, -16, 1, -36), BackgroundTransparency = 1, BorderSizePixel = 0,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 2, Visible = false, ZIndex = 2,
+    })
+    ctx.New("UIListLayout", { Name = "\0", Parent = ctx.Items["SettingsScroll"],
+        SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) })
+    ctx.Connect(ctx.Items["SettingsTab"].MouseButton1Click, function() ctx.SelectTab("settings") end)
+
+    local function Bricks() return RawrLyrics.Options.Look == "Bricks" end
+    local function Text() return RawrLyrics.Options.Look == "Text" end
+    local function Centered() return Text() and RawrLyrics.Options.Mode == "Centered" and not RawrLyrics.Locked end
+    local function Placed() return not Centered() and not RawrLyrics.Locked end
+
+    -- the on/off switch is never saved, so 3D lyrics always start off
+    local state
+    local toggle = RawrLyrics.Frame(22, nil, function()
+        state.Text = RawrLyrics.Running and "ON" or "OFF"
+    end)
+    RawrLyrics.Label(toggle, "3D lyrics")
+    state = RawrLyrics.Label(toggle, "OFF", Enum.TextXAlignment.Right)
+    ctx.Connect(toggle.MouseButton1Click, function() RawrLyrics.Enable(not RawrLyrics.Running) end)
+
+    RawrLyrics.Header("STYLE")
+    RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
+    RawrLyrics.Choice("Text style", "Mode", { { "Centered", "Centered" }, { "In world", "World" } }, Text)
+    RawrLyrics.Choice("Font", "Font", {
+        { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" },
+        { "Bangers", "Bangers" }, { "Creepy", "Creepster" }, { "SciFi", "SciFi" }, { "Antique", "Antique" },
+        { "Cartoon", "Cartoon" }, { "Code", "Code" }, { "Michroma", "Michroma" }, { "Marker", "PermanentMarker" },
+        { "Handwritten", "IndieFlower" }, { "Oswald", "Oswald" }, { "Sarpanch", "Sarpanch" },
+        { "Typewriter", "SpecialElite" }, { "Nunito", "Nunito" },
+    }, Text)
+    RawrLyrics.Choice("Layout", "Layout", { { "Standing", "Standing" }, { "Flat", "Flat" } }, Bricks)
+    RawrLyrics.Choice("Material", "Material", { { "Brick", "Brick" }, { "Smooth", "SmoothPlastic" }, { "Neon", "Neon" },
+        { "Wood", "WoodPlanks" }, { "Glass", "Glass" }, { "Slate", "Slate" }, { "Ice", "Ice" }, { "Metal", "Metal" } }, Bricks)
+    RawrLyrics.Slider("Thickness", "Depth", 0.4, 2.4, 0.2, "x", Bricks)
+    RawrLyrics.Choice("Animation", "Animation", { { "Rise", "Rise" }, { "Drop", "Drop" }, { "Fade", "Fade" } })
+
+    RawrLyrics.Header("POSITION")
+    RawrLyrics.Slider("Letter height", "Size", 0.6, 6, 0.2, " studs")
+    RawrLyrics.Choice("Placement", "Placement", { { "Around you", "Around" }, { "In front", "Front" } }, Placed)
+    RawrLyrics.Slider("Distance", "Distance", 6, 50, 1, " studs", Placed)
+    RawrLyrics.Slider("Height", "Height", -4, 10, 0.5, " studs", Text)
+    RawrLyrics.Choice("Old lines kept", "Keep", { { "None", 0 }, { "1", 1 }, { "2", 2 }, { "4", 4 } },
+        function() return Bricks() and Placed() and RawrLyrics.Options.Placement == "Around" end)
+    RawrLyrics.Button("Drag and lock position", RawrLyrics.StartPlacing)
+    RawrLyrics.Button("Unlock position", function()
+        RawrLyrics.Locked = nil
+        RawrLyrics.Changed_(true)
+    end, function() return RawrLyrics.Locked ~= nil end)
+    RawrLyrics.Slider("Timing", "Offset", -1000, 1000, 50, " ms")
+
+    RawrLyrics.Header("COLOR")
+    RawrLyrics.Choice("Mode", "Color", { { "Gradient", "Gradient" }, { "Solid", "Solid" }, { "Rainbow", "Rainbow" }, { "Theme", "Theme" } })
+    RawrLyrics.Picker("Color 1", "Color1", function()
+        return RawrLyrics.Options.Color == "Gradient" or RawrLyrics.Options.Color == "Solid"
+    end)
+    RawrLyrics.Picker("Color 2", "Color2", function() return RawrLyrics.Options.Color == "Gradient" end)
+    RawrLyrics.Refresh()
+end
+
 function Library:CreateSpotifyPlayer()
     local Spotify = {}
-    local HttpService       = game:GetService("HttpService")
-    local TweenService      = game:GetService("TweenService")
     local InputService      = UserInputService
     local UserInputService  = UserInputService
-    local Players           = game:GetService("Players")
-    local RunService        = game:GetService("RunService")
 
     local Request = request
         or http_request
@@ -6552,7 +7386,36 @@ function Library:CreateSpotifyPlayer()
             return nil, reached
         end
 
-        local Providers = { FromLyricsPlus, FromNeteaseWords, FromLrclib, FromNetease, FromKugou, FromLyricsOvh }
+        local function FromQQ(q)
+            local headers = { ["Referer"] = "https://y.qq.com/", ["User-Agent"] = "Mozilla/5.0" }
+            local data, reached = HttpJSON("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key="
+                .. Encode(q.Title .. " " .. q.Artist), headers)
+            local songs = data and data.data and data.data.song and data.data.song.itemlist
+            for _, song in ipairs(songs or {}) do
+                if Overlaps(Simplify(song.name), Simplify(q.Title)) and Overlaps(Simplify(song.singer), Simplify(q.Artist)) then
+                    local lyric = HttpJSON("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase64=1&songmid="
+                        .. tostring(song.mid), headers)
+                    if lyric and type(lyric.lyric) == "string" and not lyric.lyric:find("纯音乐") then
+                        local text = lyric.lyric:gsub("&apos;", "'"):gsub("&#39;", "'"):gsub("&amp;", "&")
+                        return MakeResult(text, ""), true
+                    end
+                    return nil, true
+                end
+            end
+            return nil, reached
+        end
+
+        local function FromLyrist(q)
+            local artist = Encode(q.Artist):gsub("%+", "%%20")
+            local title = Encode(q.Title):gsub("%+", "%%20")
+            local data, reached = HttpJSON("https://lyrist.vercel.app/api/" .. title .. "/" .. artist)
+            if data and type(data.lyrics) == "string" then
+                return MakeResult("", Trim((data.lyrics:gsub("\r", "")))), true
+            end
+            return nil, reached
+        end
+
+        local Providers = { FromLyricsPlus, FromNeteaseWords, FromLrclib, FromNetease, FromKugou, FromQQ, FromLyricsOvh, FromLyrist }
 
         -- returns result, anyProviderAnswered. Synced lyrics beat plain ones.
         function GetLyrics(track, stillWanted)
@@ -6644,6 +7507,7 @@ function Library:CreateSpotifyPlayer()
                 Lyr.Pool[i] = label
             end
             label.LayoutOrder = i
+            label.RichText = false
             label.Text = line.Text
             label.TextColor3 = Library.FontColor
             label.Visible = true
@@ -6674,9 +7538,33 @@ function Library:CreateSpotifyPlayer()
                 high = mid - 1
             end
         end
+        -- word by word: sung words in the accent color, the rest stay normal
+        local current, label = CurrentLyrics[index], Lyr.Pool[index]
+        if current.Words and label then
+            local function Escape(value)
+                return (value:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+            end
+            local accent, normal = "#" .. Library.AccentColor:ToHex(), "#" .. Library.FontColor:ToHex()
+            local rich = {}
+            for _, word in ipairs(current.Words) do
+                table.insert(rich, '<font color="' .. (word.Time <= currentMs and accent or normal) .. '">'
+                    .. Escape(word.Text) .. '</font>')
+            end
+            local text = table.concat(rich)
+            label.RichText = true
+            if label.Text ~= text then label.Text = text end
+        end
+
         if index == CurrentHighlightIndex and not force then return end
         local previous = Lyr.Pool[Lyr.Painted]
-        if previous then previous.TextColor3 = Library.FontColor end
+        if previous and Lyr.Painted ~= index then
+            previous.TextColor3 = Library.FontColor
+            local old = CurrentLyrics[Lyr.Painted]
+            if old then
+                previous.RichText = false
+                previous.Text = old.Text
+            end
+        end
         local active = Lyr.Pool[index]
         if active then active.TextColor3 = Library.AccentColor end
         Lyr.Painted = index
@@ -6743,6 +7631,7 @@ function Library:CreateSpotifyPlayer()
                 Lyr.ShownFor = id
                 ShowLyricsMessage("No lyrics found for this track.")
             else
+                LyricsCache[id] = { Missing = true, RetryAt = os.clock() + 30 }
                 ShowLyricsMessage("Couldn't reach the lyrics servers. Click Lyrics to retry.")
             end
         end)
@@ -6834,7 +7723,7 @@ function Library:CreateSpotifyPlayer()
         if trackChanged then
             CurrentLyricsTrackId = data.TrackId
             ResetLyrics()
-            if SidebarTab == "lyrics" or Lyr.World then
+            if SidebarTab == "lyrics" or RawrLyrics.Running then
                 LoadLyricsForTrack(data)
             end
             if SidebarTab == "recent" then
@@ -7367,7 +8256,8 @@ function Library:CreateSpotifyPlayer()
     local function Cleanup()
         if Destroyed then return end
         Destroyed = true
-        Spotify:Set3DLyrics(false)
+        RawrLyrics.Enable(false)
+        RawrLyrics.StopPlacing()
         SkippingTo = false
         Images.Queue, Images.Pending = {}, {}
         Lyr.Pool = {}
@@ -7400,662 +8290,8 @@ function Library:CreateSpotifyPlayer()
         ProfileLoading = false
     end
 
-    -- 3D brick letters. Everything lives in this one table to save local registers.
-    Lyr.Bricks = { Pool = {}, Glyphs = {}, Current = nil, Old = {} }
-
-    do
-        -- 5x5 pixel font, one number (0-31) per row, top to bottom
-        local source = "A:14,17,31,17,17 B:30,17,30,17,30 C:15,16,16,16,15 D:30,17,17,17,30 E:31,16,30,16,31 "
-            .. "F:31,16,30,16,16 G:15,16,19,17,15 H:17,17,31,17,17 I:31,4,4,4,31 J:7,2,2,18,12 K:17,18,28,18,17 "
-            .. "L:16,16,16,16,31 M:17,27,21,17,17 N:17,25,21,19,17 O:14,17,17,17,14 P:30,17,30,16,16 "
-            .. "Q:14,17,21,18,13 R:30,17,30,18,17 S:15,16,14,1,30 T:31,4,4,4,4 U:17,17,17,17,14 V:17,17,17,10,4 "
-            .. "W:17,17,21,27,17 X:17,10,4,10,17 Y:17,10,4,4,4 Z:31,2,4,8,31 0:14,19,21,25,14 1:4,12,4,4,14 "
-            .. "2:30,1,14,16,31 3:30,1,14,1,30 4:18,18,31,2,2 5:31,16,30,1,30 6:14,16,30,17,14 7:31,1,2,4,4 "
-            .. "8:14,17,14,17,14 9:14,17,15,1,14 !:4,4,4,0,4 ?:14,1,6,0,4 .:0,0,0,0,4 ,:0,0,0,4,8 "
-            .. "':4,4,0,0,0 -:0,0,14,0,0"
-        for char, rows in source:gmatch("(%S):([%d,]+)") do
-            local glyph = {}
-            for value in rows:gmatch("%d+") do table.insert(glyph, tonumber(value)) end
-            Lyr.Bricks.Glyphs[char] = glyph
-        end
-    end
-
-    -- uppercase text the font can draw, or nil when it has other alphabets
-    function Lyr.Bricks.Clean(text)
-        text = text:gsub("\226\128[\152\153]", "'"):gsub("\226\128[\147\148]", "-"):gsub("\226\128\166", "...")
-        if text:find("[\128-\255]") then return nil end
-        return (text:upper():gsub("[^A-Z0-9!%?%.,'%- ]", ""))
-    end
-
-    function Lyr.Bricks.Take()
-        local part = table.remove(Lyr.Bricks.Pool)
-        if not part then
-            part = Instance.new("Part")
-            part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
-            part.CastShadow = false
-            part.Material = Enum.Material.SmoothPlastic
-        end
-        part.Transparency = 1
-        return part
-    end
-
-    function Lyr.Bricks.Free(group)
-        for _, brick in ipairs(group.Bricks) do
-            brick.Part.Parent = nil
-            table.insert(Lyr.Bricks.Pool, brick.Part)
-        end
-    end
-
-    function Lyr.Bricks.Retire()
-        local group = Lyr.Bricks.Current
-        if group then
-            group.Retired = os.clock()
-            table.insert(Lyr.Bricks.Old, group)
-            Lyr.Bricks.Current = nil
-        end
-        -- never keep more than one fading group around
-        while #Lyr.Bricks.Old > 1 do
-            Lyr.Bricks.Free(table.remove(Lyr.Bricks.Old, 1))
-        end
-    end
-
-    function Lyr.Bricks.Clear()
-        Lyr.Bricks.Retire()
-        for _, group in ipairs(Lyr.Bricks.Old) do Lyr.Bricks.Free(group) end
-        Lyr.Bricks.Old = {}
-        for _, part in ipairs(Lyr.Bricks.Pool) do part:Destroy() end
-        Lyr.Bricks.Pool = {}
-    end
-
-    -- splits a line into screens of at most two rows
-    function Lyr.Bricks.Plan(words)
-        local screens, rows, row = {}, {}, { Length = 0 }
-        local function PushRow()
-            if #row == 0 then return end
-            table.insert(rows, row)
-            row = { Length = 0 }
-            if #rows == 2 then
-                table.insert(screens, { Rows = rows, Time = rows[1][1].Time })
-                rows = {}
-            end
-        end
-        for _, word in ipairs(words) do
-            local text = Lyr.Bricks.Clean(word.Text)
-            if not text then return nil end
-            if text ~= "" then
-                if #row > 0 and row.Length + 1 + #text > 13 then PushRow() end
-                row.Length += (#row > 0 and 1 or 0) + #text
-                table.insert(row, { Text = text, Time = word.Time })
-            end
-        end
-        PushRow()
-        if #rows > 0 then table.insert(screens, { Rows = rows, Time = rows[1][1].Time }) end
-        return screens
-    end
-
-    function Lyr.Bricks.Build(screen, finish, camera)
-        Lyr.Bricks.Retire()
-
-        local options = Lyr.Options
-        local depth = options.Distance
-        local unit = 0.17 * options.Size * depth / 13
-        local widest = 1
-        for _, row in ipairs(screen.Rows) do widest = math.max(widest, row.Length * 6) end
-
-        -- shrink long words so they stay on screen
-        local view = math.tan(math.rad(camera.FieldOfView) / 2) * depth * 2
-            * camera.ViewportSize.X / math.max(camera.ViewportSize.Y, 1)
-        unit = math.min(unit, view * 0.6 / widest)
-
-        local group = { Bricks = {}, Parts = {}, Frames = {}, End = finish, Depth = depth }
-
-        for rowIndex, row in ipairs(screen.Rows) do
-            local x = -(row.Length * 6 - 1) * unit / 2
-            local y = (#screen.Rows - rowIndex) * unit * 7
-            for _, word in ipairs(row) do
-                local count = 0
-                for char in word.Text:gmatch(".") do
-                    local glyph = Lyr.Bricks.Glyphs[char]
-                    for line = 1, glyph and 5 or 0 do
-                        local column = 0
-                        while column < 5 do
-                            if bit32.btest(glyph[line], bit32.rshift(16, column)) then
-                                -- merge neighbouring pixels into one longer brick (fewer parts)
-                                local length = 1
-                                while column + length < 5 and bit32.btest(glyph[line], bit32.rshift(16, column + length)) do
-                                    length += 1
-                                end
-                                local part = Lyr.Bricks.Take()
-                                part.Size = Vector3.new(unit * length * 0.96, unit * 0.92, unit * 1.8)
-                                part.Parent = camera
-                                count += 1
-                                table.insert(group.Bricks, {
-                                    Part = part,
-                                    X = x + (column + length / 2) * unit,
-                                    Y = y + (5 - line) * unit,
-                                    -- bottom rows are laid first
-                                    Time = word.Time + (5 - line) * 35 + count * 3,
-                                    Shade = 1 - (line - 1) * 0.07,
-                                })
-                                table.insert(group.Parts, part)
-                                column += length
-                            else
-                                column += 1
-                            end
-                        end
-                    end
-                    x += unit * 6
-                end
-                x += unit * 6
-            end
-        end
-
-        -- pull closer once if a wall is in the way
-        local origin = camera.CFrame.Position
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { camera, Players.LocalPlayer.Character }
-        local hit = workspace:Raycast(origin, camera.CFrame.LookVector * depth, params)
-        group.Pull = hit and math.clamp((hit.Distance - 1) / depth, 0.35, 1) or 1
-
-        Lyr.Bricks.Current = group
-    end
-
-    -- locked to the camera, so there is no trailing
-    function Lyr.Bricks.Move(group, camera, ms, color)
-        local leaving = group.Retired and math.clamp((os.clock() - group.Retired) / 0.22, 0, 1) or 0
-        if leaving >= 1 then return false end
-
-        local tangent = math.tan(math.rad(camera.FieldOfView) / 2)
-        local drop = (-0.42 + (Lyr.Options.Height + 1.8) / 10) * tangent * group.Depth
-        local base = camera.CFrame * CFrame.new(0, drop * group.Pull, -group.Depth * group.Pull)
-        local pull = group.Pull
-
-        for i, brick in ipairs(group.Bricks) do
-            local t = math.clamp((ms + 150 - brick.Time) / 220, 0, 1)
-            local eased = 1 - (1 - t) ^ 3
-            local part = brick.Part
-
-            local alpha = t <= 0 and 1 or leaving
-            if brick.Alpha ~= alpha then
-                brick.Alpha = alpha
-                part.Transparency = alpha
-            end
-            if brick.Color ~= color then
-                brick.Color = color
-                part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
-            end
-            if brick.Pull ~= pull then
-                brick.Pull = pull
-                brick.Size = brick.Size or part.Size
-                part.Size = brick.Size * pull
-            end
-
-            local fall = (1 - eased) * 1.6 - leaving * leaving * 1.5
-            group.Frames[i] = base * CFrame.new(brick.X * pull, (brick.Y + fall) * pull, 0)
-        end
-
-        workspace:BulkMoveTo(group.Parts, group.Frames, Enum.BulkMoveMode.FireCFrameChanged)
-        return true
-    end
-
-    function Lyr.Bricks.Step(camera, ms, color)
-        local current = Lyr.Bricks.Current
-        if current then
-            if ms > current.End + 500 then
-                Lyr.Bricks.Retire()
-            else
-                Lyr.Bricks.Move(current, camera, ms, color)
-            end
-        end
-        for i = #Lyr.Bricks.Old, 1, -1 do
-            if not Lyr.Bricks.Move(Lyr.Bricks.Old[i], camera, ms, color) then
-                Lyr.Bricks.Free(table.remove(Lyr.Bricks.Old, i))
-            end
-        end
-    end
-
     function Spotify:Set3DLyrics(enabled)
-        local World = Lyr.World
-        if not Destroyed and Lyr.RefreshToggle then
-            Lyr.Options.Enabled = enabled and true or false
-            Lyr.RefreshToggle()
-        end
-        if not enabled then
-            if World then
-                Lyr.World = nil
-                World.Connection:Disconnect()
-                Lyr.Bricks.Clear()
-                for _, piece in ipairs(World.Pieces) do piece.Part:Destroy() end
-            end
-            return
-        end
-        if World or Destroyed then return end
-
-        World = { Pieces = {}, Pending = {}, Key = nil, Track = nil, LastMs = 0, Slot = 0 }
-        Lyr.World = World
-
-        local TextMeasure = game:GetService("TextService")
-        local Slots = { { -0.14, -0.22 }, { 0.14, -0.24 }, { -0.08, -0.38 }, { 0.12, -0.36 }, { -0.16, -0.30 }, { 0.04, -0.20 } }
-        local LEAD, ENTRY, EXIT, HOLD = 150, 360, 420, 500
-
-        local function EaseOut(t)
-            return 1 - (1 - t) ^ 3
-        end
-
-        local function SplitWords(line, finish)
-            local words = {}
-            if line.Words then
-                local joining = false
-                for _, part in ipairs(line.Words) do
-                    local text = part.Text:match("^%s*(.-)%s*$")
-                    if text ~= "" then
-                        if joining and words[#words] and not part.Text:match("^%s") then
-                            words[#words].Text = words[#words].Text .. text
-                        else
-                            table.insert(words, { Text = text, Time = part.Time })
-                        end
-                        joining = not part.Text:match("%s$")
-                    else
-                        joining = false
-                    end
-                end
-                return words
-            end
-
-            for text in line.Text:gmatch("%S+") do
-                table.insert(words, { Text = text })
-            end
-            local duration = math.max(finish - line.Time, 1)
-            local reveal = math.min(duration * 0.45, math.max(#words - 1, 1) * 650)
-            local step = reveal / math.max(#words - 1, 1)
-            for i, word in ipairs(words) do
-                word.Time = line.Time + (i - 1) * step
-            end
-            return words
-        end
-
-        local function Color(emphasis)
-            local mode = Lyr.Options.Color
-            if mode == "Rainbow" then
-                return Library.CurrentRainbowColor or Library.AccentColor
-            elseif mode == "Accent" then
-                return emphasis and Library.FontColor or Library.AccentColor
-            end
-            return emphasis and Library.AccentColor or Library.FontColor
-        end
-
-        local function PlaceFor(camera)
-            local options = Lyr.Options
-            local depth = options.Distance
-            local nx, ny = 0, -0.28
-            if options.Mode == "Scattered" then
-                World.Slot = (World.Slot + math.random(1, #Slots - 1) - 1) % #Slots + 1
-                local slot = Slots[World.Slot]
-                nx = slot[1] + (math.random() - 0.5) * 0.04
-                ny = slot[2] + (math.random() - 0.5) * 0.04
-                depth += (math.random() - 0.5)
-            end
-            local tangent = math.tan(math.rad(camera.FieldOfView) / 2)
-            local aspect = camera.ViewportSize.X / math.max(camera.ViewportSize.Y, 1)
-            local offset = Vector3.new(nx * tangent * aspect * depth, ny * tangent * depth + (options.Height + 1.8), -depth)
-            return offset, depth, tangent * aspect * depth * 2
-        end
-
-        local function Spawn(words, lineEnd, camera)
-            if #words == 0 then return end
-            local options = Lyr.Options
-            local font = Enum.Font[options.Font] or Enum.Font.GothamBlack
-            local offset, depth, viewWidth = PlaceFor(camera)
-            local unit = 1.25 * options.Size * depth / 13
-
-            local emphasis, longest = nil, 4
-            for i, word in ipairs(words) do
-                if #word.Text > longest then emphasis, longest = i, #word.Text end
-            end
-
-            -- lay the words out in rows
-            local rows, row = {}, { Width = 0, Height = 0 }
-            for i, word in ipairs(words) do
-                local height = unit * (i == emphasis and 1.55 or 1)
-                local size = TextMeasure:GetTextSize(word.Text, 100, font, Vector2.new(10000, 1000))
-                local width = size.X / 100 * height * 1.05
-                if #row > 0 and row.Width + width > unit * 7 then
-                    table.insert(rows, row)
-                    row = { Width = 0, Height = 0 }
-                end
-                table.insert(row, { Word = word, Width = width, Height = height, Emphasis = i == emphasis, X = row.Width })
-                row.Width += width + unit * 0.28
-                row.Height = math.max(row.Height, height)
-            end
-            table.insert(rows, row)
-
-            local width, height = 0, 0
-            for _, r in ipairs(rows) do
-                r.Width -= unit * 0.28
-                width = math.max(width, r.Width)
-                height += r.Height * 0.95
-            end
-            local totalW, totalH = width + unit * 2, height + unit * 2
-            local fit = math.min(1, viewWidth * 0.5 / totalW)
-
-            local part = Instance.new("Part")
-            part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
-            part.CastShadow, part.Transparency = false, 1
-            part.Size = Vector3.new(0.1, 0.1, 0.1)
-
-            local position = camera.CFrame:PointToWorldSpace(offset)
-            local params = RaycastParams.new()
-            params.FilterType = Enum.RaycastFilterType.Exclude
-            params.FilterDescendantsInstances = { camera, Players.LocalPlayer.Character }
-            local hit = workspace:Raycast(camera.CFrame.Position, position - camera.CFrame.Position, params)
-            if hit and hit.Distance > 5 then
-                local origin = camera.CFrame.Position
-                local ratio = (hit.Distance - 1) / (position - origin).Magnitude
-                position = origin:Lerp(position, ratio)
-                fit *= ratio
-            end
-            part.Position = position
-
-            local gui = Instance.new("BillboardGui")
-            gui.Size = UDim2.fromScale(totalW * fit, totalH * fit)
-            gui.AlwaysOnTop = true
-            gui.LightInfluence = 0
-            gui.ClipsDescendants = false
-            gui.Adornee = part
-            gui.Parent = part
-
-            local piece = {
-                Part = part, Words = {}, End = lineEnd, Retired = nil, Born = os.clock(),
-                Offset = camera.CFrame:PointToObjectSpace(position), Phase = math.random() * math.pi * 2,
-            }
-
-            local y = unit
-            for _, r in ipairs(rows) do
-                local left = (totalW - r.Width) / 2
-                for _, item in ipairs(r) do
-                    local entry = {
-                        Time = item.Word.Time, Emphasis = item.Emphasis,
-                        CX = (left + item.X + item.Width / 2) / totalW,
-                        CY = (y + r.Height - item.Height / 2) / totalH,
-                        W = item.Width / totalW, H = item.Height / totalH,
-                    }
-                    local function Make(z)
-                        local label = Instance.new("TextLabel")
-                        label.AnchorPoint = Vector2.new(0.5, 0.5)
-                        label.BackgroundTransparency = 1
-                        label.Font = font
-                        label.TextScaled = true
-                        label.Text = item.Word.Text
-                        label.TextTransparency = 1
-                        label.ZIndex = z
-                        label.Parent = gui
-                        return label
-                    end
-                    entry.Shadow = Make(1)
-                    entry.Shadow.TextColor3 = Color3.new(0, 0, 0)
-                    entry.Label = Make(2)
-                    table.insert(piece.Words, entry)
-                end
-                y += r.Height * 0.95
-            end
-
-            part.Parent = camera
-
-            -- keep at most two pieces on screen
-            local live = 0
-            for i = #World.Pieces, 1, -1 do
-                local old = World.Pieces[i]
-                if not old.Retired then
-                    live += 1
-                    if live >= (options.Mode == "Centered" and 1 or 2) then old.Retired = os.clock() end
-                end
-            end
-            table.insert(World.Pieces, piece)
-        end
-
-        local function RetireAll()
-            World.Pending = {}
-            World.Screens = nil
-            Lyr.Bricks.Retire()
-            for _, piece in ipairs(World.Pieces) do
-                piece.Retired = piece.Retired or os.clock()
-            end
-        end
-
-        -- returns the timed lines, or a status message
-        local function Lines()
-            if not CurrentTrack then return nil, "No song playing" end
-            if CurrentLyricsSynced then return CurrentLyrics end
-            local cached = LyricsCache[CurrentTrack.TrackId]
-            if not cached then return nil, "Loading lyrics..." end
-            if cached.Instrumental then return nil, "Instrumental" end
-            if cached.Missing or (cached.Plain or "") == "" then return nil, "No lyrics found" end
-            if not cached.Estimated then
-                local texts = {}
-                for raw in cached.Plain:gmatch("[^\r\n]+") do
-                    if raw:match("%S") then table.insert(texts, raw) end
-                end
-                cached.Estimated = {}
-                for i, value in ipairs(texts) do
-                    cached.Estimated[i] = {
-                        Time = CurrentTrack.Duration * (0.05 + 0.9 * (i - 1) / #texts),
-                        Text = value,
-                    }
-                end
-            end
-            return cached.Estimated
-        end
-
-        local function Update()
-            local camera = workspace.CurrentCamera
-            if not camera then return end
-
-            local ms = 0
-            if CurrentTrack then
-                ms = CurrentTrack.Progress
-                if CurrentTrack.IsPlaying then
-                    ms = math.min(ms + (tick() - CurrentTrack.UpdatedAt) * 1000, CurrentTrack.Duration)
-                end
-            end
-
-            local id = CurrentTrack and CurrentTrack.TrackId or ""
-            if id ~= World.Track or ms < World.LastMs - 1200 or ms > World.LastMs + 3000 then
-                RetireAll()
-                World.Track, World.Key = id, nil
-            end
-            World.LastMs = ms
-
-            local lines, status = Lines()
-            if status then
-                if World.Key ~= status then
-                    RetireAll()
-                    World.Key = status
-                    local words = {}
-                    for text in status:gmatch("%S+") do table.insert(words, { Text = text, Time = ms }) end
-                    Spawn(words, ms + 2500, camera)
-                end
-            else
-                local index
-                for i, line in ipairs(lines) do
-                    if line.Time > ms + LEAD then break end
-                    index = i
-                end
-                local line = index and lines[index]
-                if line and World.Key ~= line then
-                    World.Key = line
-                    World.Pending = {}
-                    local finish = lines[index + 1] and lines[index + 1].Time or line.Time + 5000
-                    local words = SplitWords(line, finish)
-                    World.Screens, World.Finish = nil, finish
-                    if Lyr.Options.Look == "Bricks" then
-                        World.Screens = Lyr.Bricks.Plan(words)
-                    end
-                    if World.Screens then
-                        -- brick letters replace any floating text
-                        for _, piece in ipairs(World.Pieces) do
-                            piece.Retired = piece.Retired or os.clock()
-                        end
-                        words = {}
-                    else
-                        Lyr.Bricks.Retire()
-                    end
-                    local per = Lyr.Options.Mode == "Centered" and #words or 3
-                    for first = 1, #words, math.max(per, 1) do
-                        local group = {}
-                        for i = first, math.min(first + per - 1, #words) do
-                            table.insert(group, words[i])
-                        end
-                        table.insert(World.Pending, { Words = group, End = finish })
-                    end
-                end
-                while World.Screens and World.Screens[1] and ms + 150 >= World.Screens[1].Time do
-                    local screen = table.remove(World.Screens, 1)
-                    local upcoming = World.Screens[1]
-                    Lyr.Bricks.Build(screen, upcoming and upcoming.Time or World.Finish, camera)
-                end
-                while World.Pending[1] and ms + LEAD >= World.Pending[1].Words[1].Time do
-                    local nextPiece = table.remove(World.Pending, 1)
-                    Spawn(nextPiece.Words, nextPiece.End, camera)
-                end
-            end
-
-            Lyr.Bricks.Step(camera, ms, Color(false))
-
-            local now = os.clock()
-            for i = #World.Pieces, 1, -1 do
-                local piece = World.Pieces[i]
-                -- a long instrumental gap clears the last line
-                if not piece.Retired and not status and (ms > piece.End + HOLD or now - piece.Born > 8) then
-                    piece.Retired = now
-                end
-
-                local leaving = piece.Retired and math.clamp((now - piece.Retired) * 1000 / EXIT, 0, 1) or 0
-                if leaving >= 1 then
-                    piece.Part:Destroy()
-                    table.remove(World.Pieces, i)
-                    continue
-                end
-
-                local bob = math.sin(now / 0.9 + piece.Phase) * 0.12
-                piece.Part.Position = camera.CFrame:PointToWorldSpace(
-                    piece.Offset + Vector3.new(0, bob + leaving * leaving * 1.2, 0))
-
-                for _, word in ipairs(piece.Words) do
-                    local t = math.clamp((ms + LEAD - word.Time) / ENTRY, 0, 1)
-                    if status then t = math.clamp((now - piece.Born) * 1000 / ENTRY, 0, 1) end
-                    local eased = EaseOut(t)
-                    local alpha = eased * (1 - leaving)
-                    local scale = 0.55 + 0.45 * eased + math.sin(t * math.pi) * 0.12
-                    local cy = word.CY + (1 - eased) * word.H * 0.6
-                    local size = UDim2.fromScale(word.W * scale, word.H * scale)
-
-                    word.Label.Size, word.Shadow.Size = size, size
-                    word.Label.Position = UDim2.fromScale(word.CX, cy)
-                    word.Shadow.Position = UDim2.fromScale(word.CX + word.H * 0.025, cy + word.H * 0.07)
-                    word.Label.TextTransparency = 1 - alpha
-                    word.Shadow.TextTransparency = 1 - alpha * 0.55
-                    word.Label.TextColor3 = Color(word.Emphasis)
-                end
-            end
-        end
-
-        RunService:BindToRenderStep("SpotifyLyrics3D", Enum.RenderPriority.Camera.Value + 1, function()
-            local ok, err = pcall(Update)
-            if not ok then
-                warn("[Spotify] 3D lyrics error: " .. tostring(err))
-                Spotify:Set3DLyrics(false)
-            end
-        end)
-        World.Connection = {
-            Disconnect = function() RunService:UnbindFromRenderStep("SpotifyLyrics3D") end,
-        }
-
-        if CurrentTrack then LoadLyricsForTrack(CurrentTrack) end
-    end
-
-    Lyr.Options = { Enabled = false, Size = 1, Distance = 13, Height = -1.8,
-        Look = "Bricks", Mode = "Centered", Font = "GothamBlack", Color = "White" }
-
-    function Lyr.BuildSettings()
-        local path = SpotifyFolder .. "/settings.json"
-        pcall(function()
-            if not isfile(path) then return end
-            local saved = HttpService:JSONDecode(readfile(path))
-            for key, value in pairs(saved) do
-                if type(value) == type(Lyr.Options[key]) then Lyr.Options[key] = value end
-            end
-        end)
-
-        Items["SettingsTab"] = New("TextButton", {
-            Name="\0", Font=Library.Font, TextSize=14,
-            Parent=Items["LyricsFrame"], TextColor3=ThemeInactiveText,
-            Text="Setup", BackgroundTransparency=1, AutoButtonColor=false,
-            TextXAlignment=Enum.TextXAlignment.Right,
-            Position=UDim2.new(0.75,0,0,6),
-            Size=UDim2.new(0.25,-8,0,14), BorderSizePixel=0,
-            ZIndex=2,
-        })
-        Items["SettingsScroll"] = New("ScrollingFrame", {
-            CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y,
-            ScrollingDirection=Enum.ScrollingDirection.Y, ScrollBarThickness=2,
-            Name="\0", Parent=Items["LyricsFrame"],
-            Position=UDim2.new(0,8,0,28),
-            Size=UDim2.new(1,-16,1,-36),
-            BackgroundTransparency=1, BorderSizePixel=0,
-            Visible=false, ZIndex=2,
-        })
-        New("UIListLayout", { Name="\0", Parent=Items["SettingsScroll"],
-            SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,5) })
-
-        local function Row(order, label, key, choices)
-            local button = New("TextButton", {
-                Name="\0", Font=Library.Font, TextSize=14,
-                Parent=Items["SettingsScroll"], LayoutOrder=order,
-                Size=UDim2.new(1,0,0,22), AutoButtonColor=false,
-                BackgroundColor3=Library.BackgroundColor, BorderColor3=Library.OutlineColor,
-                TextColor3=Library.FontColor, Text="", ZIndex=3,
-            }, { BackgroundColor3='BackgroundColor'; BorderColor3='OutlineColor'; TextColor3='FontColor' })
-
-            local function Show()
-                local name = tostring(Lyr.Options[key])
-                for _, choice in ipairs(choices) do
-                    if choice[2] == Lyr.Options[key] then name = choice[1] end
-                end
-                button.Text = label .. ": " .. name
-            end
-            Show()
-
-            Connect(button.MouseButton1Click, function()
-                local index = 0
-                for i, choice in ipairs(choices) do
-                    if choice[2] == Lyr.Options[key] then index = i end
-                end
-                Lyr.Options[key] = choices[index % #choices + 1][2]
-                Show()
-                if key == "Enabled" then
-                    Spotify:Set3DLyrics(Lyr.Options.Enabled)
-                elseif Lyr.World then
-                    Spotify:Set3DLyrics(false)
-                    Spotify:Set3DLyrics(true)
-                end
-                pcall(function() writefile(path, HttpService:JSONEncode(Lyr.Options)) end)
-            end)
-            return Show
-        end
-
-        Lyr.RefreshToggle = Row(1, "3D lyrics", "Enabled", { { "Off", true }, { "On", false } })
-        Row(2, "Size", "Size", { { "Small", 0.7 }, { "Normal", 1 }, { "Large", 1.4 } })
-        Row(3, "Distance", "Distance", { { "Near", 9 }, { "Normal", 13 }, { "Far", 20 } })
-        Row(4, "Position", "Height", { { "Low", -3.5 }, { "Normal", -1.8 }, { "High", 2.5 } })
-        Row(0, "Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
-        Row(5, "Text style", "Mode", { { "Scattered", "Scattered" }, { "Centered", "Centered" } })
-        Row(6, "Font", "Font", { { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" } })
-        Row(7, "Color", "Color", { { "White", "White" }, { "Accent", "Accent" }, { "Rainbow", "Rainbow" } })
-
-        Connect(Items["SettingsTab"].MouseButton1Click, function() SetSidebarTab("settings") end)
-
-        if Lyr.Options.Enabled then Spotify:Set3DLyrics(true) end
+        RawrLyrics.Enable(enabled)
     end
 
     function Spotify:SetVisibility(b) IsVisible = b ApplyVisibility() end
@@ -8481,7 +8717,13 @@ function Library:CreateSpotifyPlayer()
     end
 
     UpdateResults()
-    Lyr.BuildSettings()
+    RawrLyrics.Setup({
+        Library = Library, Items = Items, New = New, Connect = Connect,
+        Folder = SpotifyFolder, Inactive = ThemeInactiveText, SelectTab = SetSidebarTab,
+        Track = function() return CurrentTrack end,
+        Cache = function(id) return LyricsCache[id] end,
+        Load = LoadLyricsForTrack,
+    })
     SetSidebarTab("queue")
     SetExpanded(false, true)
     Spotify:Center()
