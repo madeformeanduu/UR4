@@ -1526,7 +1526,7 @@ do
         local ModeSelectOuter = Library:Create('Frame', {
             BorderColor3 = Color3.new(0, 0, 0);
             Position = UDim2.fromOffset(ToggleLabel.AbsolutePosition.X + ToggleLabel.AbsoluteSize.X + 4, ToggleLabel.AbsolutePosition.Y + 1);
-            Size = UDim2.new(0, 60, 0, 45 + 2);
+            Size = UDim2.new(0, 60, 0, (#(Info.Modes or { 'Always', 'Toggle', 'Hold' }) + 2) * 15 + 2);
             Visible = false;
             ZIndex = 14;
             Parent = ScreenGui;
@@ -1621,6 +1621,42 @@ do
             ModeButtons[Mode] = ModeButton;
         end;
 
+        local Picking = false;
+        local StartPicking;
+
+        function KeyPicker:Unbind()
+            KeyPicker.Value = 'None';
+            KeyPicker.Toggled = false;
+            DisplayLabel.Text = 'None';
+            Library:SafeCallback(KeyPicker.ChangedCallback, Enum.KeyCode.Unknown);
+            Library:SafeCallback(KeyPicker.Changed, Enum.KeyCode.Unknown);
+            Library:AttemptSave();
+            KeyPicker:Update();
+        end;
+
+        for _, Action in next, { 'Set key', 'Unbind' } do
+            local Label = Library:CreateLabel({
+                Active = false;
+                Size = UDim2.new(1, 0, 0, 15);
+                TextSize = 13;
+                Text = Action;
+                ZIndex = 16;
+                Parent = ModeSelectInner;
+            });
+
+            Label.InputBegan:Connect(function(Input)
+                if IsClick(Input) then
+                    ModeSelectOuter.Visible = false;
+
+                    if Action == 'Unbind' then
+                        if not Picking then KeyPicker:Unbind() end;
+                    else
+                        StartPicking();
+                    end;
+                end;
+            end);
+        end;
+
         function KeyPicker:Update()
             if Info.NoUI then
                 return;
@@ -1702,79 +1738,82 @@ do
             Library:SafeCallback(KeyPicker.Clicked, KeyPicker.Toggled)
         end
 
-        local Picking = false;
+        function StartPicking()
+            if Picking then return end;
+            Picking = true;
 
-        PickOuter.InputBegan:Connect(function(Input)
-            -- [TOUCH] no keyboard on touch: tapping the box toggles the mode menu
-            if Input.UserInputType == Enum.UserInputType.Touch then
-                if not Library:MouseIsOverOpenedFrame(PickOuter) then
-                    ModeSelectOuter.Visible = not ModeSelectOuter.Visible
-                end
-                return
-            end
+            DisplayLabel.Text = '';
 
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame(PickOuter) then
-                Picking = true;
+            local Break;
 
-                DisplayLabel.Text = '';
+            task.spawn(function()
+                local Dots = 0;
+                while (not Break) do
+                    Dots = Dots % 3 + 1;
+                    DisplayLabel.Text = string.rep('.', Dots);
+                    task.wait(0.4);
+                end;
+            end);
 
-                local Break;
-                local Text = '';
+            -- so the click that started picking is not captured
+            task.wait(0.2);
 
-                task.spawn(function()
-                    while (not Break) do
-                        if Text == '...' then
-                            Text = '';
-                        end;
+            local Event;
+            Event = InputService.InputBegan:Connect(function(Input)
+                local Key;
+                local Code = Input.KeyCode;
 
-                        Text = Text .. '.';
-                        DisplayLabel.Text = Text;
+                if Input.UserInputType == Enum.UserInputType.Keyboard then
+                    Key = Input.KeyCode.Name;
+                elseif Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                    Key = 'MB1';
+                elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
+                    Key = 'MB2';
+                elseif Input.UserInputType == Enum.UserInputType.MouseButton3 then
+                    Key = 'MB3';
+                end;
 
-                        wait(0.4);
-                    end;
-                end);
+                if not Key then
+                    return;
+                end;
 
-                wait(0.2);
+                Break = true;
+                Event:Disconnect();
 
-                local Event;
-                Event = InputService.InputBegan:Connect(function(Input)
-                    local Key;
-
-                    if Input.UserInputType == Enum.UserInputType.Keyboard then
-                        Key = Input.KeyCode.Name;
-                    elseif Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                        Key = 'MB1';
-                    elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
-                        Key = 'MB2';
-                    elseif Input.UserInputType == Enum.UserInputType.MouseButton3 then
-                        Key = 'MB3';
-                    end;
-
-                    if not Key then
-                        return;
-                    end;
-
-                    local Code = Input.KeyCode;
-
-                    if Key == 'Backspace' or (Key == 'MB1' and Library:IsMouseOverFrame(PickOuter)) then
-                        Key, Code = 'None', Enum.KeyCode.Unknown;
-                    end;
-
-                    Break = true;
+                -- backspace, or clicking the box again, unbinds
+                if Key == 'Backspace' or (Key == 'MB1' and Library:IsMouseOverFrame(PickOuter)) then
                     Picking = false;
+                    KeyPicker:Unbind();
+                    return;
+                end;
 
-                    DisplayLabel.Text = Key;
-                    KeyPicker.Value = Key;
+                DisplayLabel.Text = Key;
+                KeyPicker.Value = Key;
 
-                    Library:SafeCallback(KeyPicker.ChangedCallback, Code or Input.UserInputType)
-                    Library:SafeCallback(KeyPicker.Changed, Code or Input.UserInputType)
+                Library:SafeCallback(KeyPicker.ChangedCallback, Code or Input.UserInputType)
+                Library:SafeCallback(KeyPicker.Changed, Code or Input.UserInputType)
 
-                    Library:AttemptSave();
+                Library:AttemptSave();
 
-                    Event:Disconnect();
+                -- wait a frame so this same press does not also trigger the new bind
+                task.defer(function()
+                    Picking = false;
                     KeyPicker:Update();
                 end);
-            elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame(PickOuter) then
+            end);
+        end;
+
+        PickOuter.InputBegan:Connect(function(Input)
+            if Library:MouseIsOverOpenedFrame(PickOuter) then
+                return;
+            end;
+
+            -- [TOUCH] tapping the box opens the menu (set key / unbind / mode)
+            if Input.UserInputType == Enum.UserInputType.Touch then
+                ModeSelectOuter.Visible = not ModeSelectOuter.Visible;
+            elseif Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                StartPicking();
+            elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
                 ModeSelectOuter.Visible = true;
             end;
         end);
@@ -1792,13 +1831,7 @@ do
                 end;
 
                 if Node and not Node:IsA('GuiObject') then
-                    KeyPicker.Value = 'None';
-                    KeyPicker.Toggled = false;
-                    DisplayLabel.Text = 'None';
-                    Library:SafeCallback(KeyPicker.ChangedCallback, Enum.KeyCode.Unknown);
-                    Library:SafeCallback(KeyPicker.Changed, Enum.KeyCode.Unknown);
-                    Library:AttemptSave();
-                    KeyPicker:Update();
+                    KeyPicker:Unbind();
                     return;
                 end;
             end;
@@ -5026,7 +5059,7 @@ function Library:CreateWindow(...)
     end
 
     Library:GiveSignal(InputService.InputBegan:Connect(function(Input, Processed)
-        if type(Library.ToggleKeybind) == 'table' and Library.ToggleKeybind.Type == 'KeyPicker' then
+        if type(Library.ToggleKeybind) == 'table' and Library.ToggleKeybind.Type == 'KeyPicker' and Library.ToggleKeybind.Value ~= 'None' then
             if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode.Name == Library.ToggleKeybind.Value then
                 task.spawn(Library.Toggle)
             end
@@ -5089,10 +5122,11 @@ RawrLyrics = {
     Running = false, Ctx = nil, Groups = {}, Pool = {}, Glyphs = {}, Accents = {},
     Rows = {}, Connections = {}, Turn = 0,
     Defaults = {
-        Look = "Bricks", Layout = "Standing", Placement = "Around", Mode = "Centered",
-        Size = 1.8, Distance = 18, Height = 0, Offset = 0, Keep = 1, Depth = 1,
+        Look = "Bricks", Layout = "Standing", Mode = "Centered",
+        Size = 1.8, Distance = 18, Height = 0, Offset = 0, Depth = 1,
+        ScreenLock = false, ScreenX = 0.5, ScreenY = 0.75,
         Material = "Brick", Animation = "Rise", Font = "GothamBlack",
-        Color = "Gradient", Color1 = "ff5fd2", Color2 = "4fb8ff",
+        Color = "White",
     },
     Options = {},
 }
@@ -5144,18 +5178,14 @@ function RawrLyrics.Letters(text)
     return out
 end
 
-function RawrLyrics.ColorAt(alpha)
-    local options = RawrLyrics.Options
-    if options.Color == "Rainbow" then
-        return Color3.fromHSV((os.clock() * 0.12 + alpha * 0.5) % 1, 0.75, 1)
-    elseif options.Color == "Theme" then
-        return RawrLyrics.Ctx.Library.AccentColor
+function RawrLyrics.ColorFor(emphasis)
+    local library, mode = RawrLyrics.Ctx.Library, RawrLyrics.Options.Color
+    if mode == "Rainbow" then
+        return library.CurrentRainbowColor or library.AccentColor
+    elseif mode == "Accent" then
+        return emphasis and library.FontColor or library.AccentColor
     end
-    local ok, first = pcall(Color3.fromHex, options.Color1)
-    first = ok and first or Color3.new(1, 1, 1)
-    if options.Color == "Solid" then return first end
-    local ok2, second = pcall(Color3.fromHex, options.Color2)
-    return first:Lerp(ok2 and second or Color3.new(1, 1, 1), math.clamp(alpha, 0, 1))
+    return emphasis and library.AccentColor or library.FontColor
 end
 
 function RawrLyrics.Params()
@@ -5165,23 +5195,18 @@ function RawrLyrics.Params()
     return params
 end
 
--- where the next line goes: a CFrame whose front faces the player
+-- always in front of the player, standing on the ground
 function RawrLyrics.Anchor(camera)
-    local options = RawrLyrics.Options
-    if RawrLyrics.Locked then return RawrLyrics.Locked end
     local character = game:GetService("Players").LocalPlayer.Character
     local root = character and character:FindFirstChild("HumanoidRootPart")
     local origin = root and root.Position or camera.CFrame.Position
     local look = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
-    look = look.Magnitude > 0.01 and look.Unit or Vector3.new(0, 0, -1)
-    if options.Placement == "Around" then
-        RawrLyrics.Turn = RawrLyrics.Turn % 5 + 1
-        look = CFrame.Angles(0, math.rad(({ 0, -35, 35, -65, 65 })[RawrLyrics.Turn]), 0):VectorToWorldSpace(look)
-    end
-    local spot = origin + look * options.Distance
+    if look.Magnitude < 0.01 then look = camera.CFrame.UpVector * Vector3.new(1, 0, 1) end
+    look = look.Unit
+    local spot = origin + look * RawrLyrics.Options.Distance
     local hit = workspace:Raycast(spot + Vector3.new(0, 6, 0), Vector3.new(0, -80, 0), RawrLyrics.Params())
     spot = Vector3.new(spot.X, hit and hit.Position.Y or origin.Y - 3, spot.Z)
-    return CFrame.lookAt(spot, spot + look)
+    return CFrame.lookAt(spot, spot + look), origin
 end
 
 function RawrLyrics.Take()
@@ -5257,7 +5282,7 @@ function RawrLyrics.BuildBricks(rows, camera)
         for _, word in ipairs(row) do
             local letters = RawrLyrics.Letters(word.Text)
             if not letters then return false end
-            table.insert(entry, { Letters = letters, Time = word.Time })
+            table.insert(entry, { Letters = letters, Time = word.Time, Emphasis = (utf8.len(word.Text) or 0) > 6 })
             entry.Width += (#letters + 1) * 6
         end
         widest = math.max(widest, entry.Width - 6)
@@ -5275,18 +5300,18 @@ function RawrLyrics.BuildBricks(rows, camera)
                 local target
                 if flat then
                     part.Size = Vector3.new(unit * length * 0.96, unit * options.Depth, unit * 1.5)
-                    target = anchor * CFrame.new(px, unit * options.Depth / 2,
+                    target = CFrame.new(px, unit * options.Depth / 2,
                         (line - 3) * unit * 1.55 + (rowIndex - #prepared) * unit * 10)
                 else
                     part.Size = Vector3.new(unit * length * 0.96, unit * 0.96, unit * options.Depth * 1.5)
-                    target = anchor * CFrame.new(px, (5.5 - line + (#prepared - rowIndex) * 7) * unit, 0)
+                    target = CFrame.new(px, (5.5 - line + (#prepared - rowIndex) * 7) * unit, 0)
                 end
-                part.CFrame = target
+                part.CFrame = anchor * target
                 part.Parent = camera
                 count += 1
                 table.insert(group.Items, {
                     Part = part, Target = target, Time = time,
-                    Mix = (px + widest * unit / 2) / (widest * unit),
+                    Emphasis = word.Emphasis,
                     Shade = 1 - math.max(line - 1, 0) * 0.06,
                 })
             end
@@ -5326,7 +5351,7 @@ function RawrLyrics.BuildText(rows, camera)
     local options = RawrLyrics.Options
     local ok, font = pcall(function() return Enum.Font[options.Font] end)
     font = ok and font or Enum.Font.GothamBlack
-    local follow = options.Mode == "Centered" and not RawrLyrics.Locked
+    local follow = options.Mode == "Centered"
     local height = follow and 1.4 * options.Size / 1.8 or options.Size
 
     local measured, width = {}, 0
@@ -5348,18 +5373,33 @@ function RawrLyrics.BuildText(rows, camera)
     part.Transparency, part.Size = 1, Vector3.new(0.1, 0.1, 0.1)
 
     local group = { Items = {}, Born = os.clock(), Holder = part, Follow = follow }
-    if not follow then
+    local screen
+    if options.ScreenLock then
+        -- flat text fixed on the screen where the user dragged it
+        part:Destroy()
+        local view = RawrLyrics.Ctx.Library.ScreenGui.AbsoluteSize
+        local pixels = math.min(options.Size * 18, view.X * 0.9 / totalW * height) / height
+        screen = Instance.new("Frame")
+        screen.BackgroundTransparency = 1
+        screen.AnchorPoint = Vector2.new(0.5, 0.5)
+        screen.Position = UDim2.fromScale(options.ScreenX, options.ScreenY)
+        screen.Size = UDim2.fromOffset(totalW * pixels, totalH * pixels)
+        screen.ZIndex = 40
+        group.Holder, group.Screen = screen, true
+    elseif not follow then
         group.Base = (RawrLyrics.Anchor(camera) * CFrame.new(0, totalH / 2 + options.Height, 0)).Position
     end
-    part.Position = group.Base or camera.CFrame.Position + camera.CFrame.LookVector * 13
-
-    local gui = Instance.new("BillboardGui")
-    gui.Size = UDim2.fromScale(totalW, totalH)
-    gui.AlwaysOnTop = follow
-    gui.LightInfluence = 0
-    gui.ClipsDescendants = false
-    gui.Adornee = part
-    gui.Parent = part
+    local gui = screen
+    if not screen then
+        part.Position = group.Base or camera.CFrame.Position + camera.CFrame.LookVector * 13
+        gui = Instance.new("BillboardGui")
+        gui.Size = UDim2.fromScale(totalW, totalH)
+        gui.AlwaysOnTop = follow
+        gui.LightInfluence = 0
+        gui.ClipsDescendants = false
+        gui.Adornee = part
+        gui.Parent = part
+    end
 
     for rowIndex, row in ipairs(measured) do
         for _, item in ipairs(row) do
@@ -5369,8 +5409,7 @@ function RawrLyrics.BuildText(rows, camera)
                 CX = (left + item.Width / 2) / totalW,
                 CY = (height * (rowIndex - 0.5) + height) / totalH,
                 W = item.Width / totalW, H = height / totalH,
-                Mix = (left - height) / math.max(width, 0.1),
-                Mix2 = (left + item.Width - height) / math.max(width, 0.1),
+                Emphasis = (utf8.len(item.Word.Text) or 0) > 6,
             }
             for _, name in ipairs({ "Shadow", "Label" }) do
                 local label = Instance.new("TextLabel")
@@ -5380,27 +5419,28 @@ function RawrLyrics.BuildText(rows, camera)
                 label.TextScaled = true
                 label.Text = item.Word.Text
                 label.TextTransparency = 1
-                label.ZIndex = name == "Label" and 2 or 1
+                label.ZIndex = name == "Label" and 42 or 41
                 label.TextColor3 = name == "Label" and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
                 label.Position = UDim2.fromScale(entry.CX, entry.CY)
                 label.Size = UDim2.fromScale(entry.W, entry.H)
                 label.Parent = gui
                 entry[name] = label
             end
-            entry.Gradient = Instance.new("UIGradient")
-            entry.Gradient.Parent = entry.Label
             table.insert(group.Items, entry)
         end
     end
-    part.Parent = camera
+    if screen then
+        screen.Parent = RawrLyrics.Ctx.Library.ScreenGui
+    else
+        part.Parent = camera
+    end
     table.insert(RawrLyrics.Groups, group)
 end
 
 -- every message and lyric goes through here so the chosen style is always used
 function RawrLyrics.Show(rows, camera)
     local options = RawrLyrics.Options
-    local keep = (options.Look == "Bricks" and options.Placement == "Around" and not RawrLyrics.Locked) and options.Keep or 0
-    RawrLyrics.Retire(keep)
+    RawrLyrics.Retire(0)
     if options.Look == "Bricks" and RawrLyrics.BuildBricks(rows, camera) then return end
     RawrLyrics.BuildText(rows, camera)
 end
@@ -5409,11 +5449,12 @@ function RawrLyrics.Animate(group, camera, ms)
     local leaving = group.Retired and math.clamp((os.clock() - group.Retired) / 0.45, 0, 1) or 0
     if leaving >= 1 then return false end
     local style = RawrLyrics.Options.Animation
-    local rainbow = RawrLyrics.Options.Color == "Rainbow" or RawrLyrics.Options.Color == "Theme"
 
     if group.Holder then
-        local base = group.Follow and camera.CFrame:PointToWorldSpace(Vector3.new(0, -3 + RawrLyrics.Options.Height, -13)) or group.Base
-        group.Holder.Position = base + Vector3.new(0, leaving * leaving, 0)
+        if not group.Screen then
+            local base = group.Follow and camera.CFrame:PointToWorldSpace(Vector3.new(0, -3 + RawrLyrics.Options.Height, -13)) or group.Base
+            group.Holder.Position = base + Vector3.new(0, leaving * leaving, 0)
+        end
         for _, word in ipairs(group.Items) do
             local t = group.Retired and (word.T or 0) or math.clamp((ms - word.Time + 120) / 300, 0, 1)
             word.T = t
@@ -5424,33 +5465,37 @@ function RawrLyrics.Animate(group, camera, ms)
             word.Shadow.Position = UDim2.fromScale(word.CX + word.H * 0.03, word.CY + shift + word.H * 0.07)
             word.Label.TextTransparency = 1 - alpha
             word.Shadow.TextTransparency = 1 - alpha * 0.55
-            word.Gradient.Color = ColorSequence.new(RawrLyrics.ColorAt(word.Mix), RawrLyrics.ColorAt(word.Mix2))
+            word.Label.TextColor3 = RawrLyrics.ColorFor(word.Emphasis)
         end
         return true
     end
 
+    -- bricks follow the player; a finished verse flies back into them
+    local anchor, origin = RawrLyrics.Anchor(camera)
+    group.Height = group.Height and group.Height + (anchor.Y - group.Height) * 0.2 or anchor.Y
+    anchor += Vector3.new(0, group.Height - anchor.Y, 0)
+    local pull = leaving * leaving
+
     local parts, frames = {}, {}
     for _, brick in ipairs(group.Items) do
-        local t = group.Retired and (brick.T or 0) or math.clamp((ms - brick.Time + 120) / 280, 0, 1)
-        local part = brick.Part
-        local alpha = t <= 0 and 1 or math.max(leaving, style == "Fade" and 1 - t or 0)
+        local t = group.Retired and (brick.T or 0) or math.clamp((ms - brick.Time + 120) / 220, 0, 1)
+        brick.T = t
+        local alpha = math.max(1 - t, leaving)
         if brick.Alpha ~= alpha then
             brick.Alpha = alpha
-            part.Transparency = alpha
+            brick.Part.Transparency = alpha
         end
-        if rainbow or not brick.Painted then
-            brick.Painted = true
-            local color = RawrLyrics.ColorAt(brick.Mix)
-            part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
+        local color = RawrLyrics.ColorFor(brick.Emphasis)
+        if brick.Color ~= color then
+            brick.Color = color
+            brick.Part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
         end
-        -- only move bricks that are still animating
-        if brick.T ~= t or leaving > 0 then
-            brick.T = t
-            local eased = 1 - (1 - t) ^ 3
-            local offset = style == "Drop" and (1 - eased) * 6 or style == "Rise" and -(1 - eased) * 2.5 or 0
-            table.insert(parts, part)
-            table.insert(frames, brick.Target + Vector3.new(0, offset - leaving * leaving * 3, 0))
+        local frame = anchor * brick.Target
+        if pull > 0 then
+            frame += (origin - frame.Position) * pull
         end
+        table.insert(parts, brick.Part)
+        table.insert(frames, frame)
     end
     if #parts > 0 then workspace:BulkMoveTo(parts, frames, Enum.BulkMoveMode.FireCFrameChanged) end
     return true
@@ -5577,7 +5622,7 @@ function RawrLyrics.Update(dt)
         if pending and pending.Screens[1] and ms + 120 >= pending.Screens[1][1][1].Time then
             RawrLyrics.Show(table.remove(pending.Screens, 1), camera)
         end
-        if pending and ms > pending.Finish + 3000 then RawrLyrics.Retire(0) end
+        if pending and ms > pending.Finish + 300 then RawrLyrics.Retire(0) end
     end
 
     for i = #RawrLyrics.Groups, 1, -1 do
@@ -5615,7 +5660,7 @@ function RawrLyrics.Enable(on)
     RawrLyrics.Refresh()
 end
 
--- drag a marker over the world, release the left button to lock the lyrics there
+-- drag a box around the screen, press Lock to keep text there (2D only)
 function RawrLyrics.StopPlacing()
     for _, connection in ipairs(RawrLyrics.Connections) do connection:Disconnect() end
     RawrLyrics.Connections = {}
@@ -5624,39 +5669,40 @@ end
 
 function RawrLyrics.StartPlacing()
     RawrLyrics.StopPlacing()
-    local input = game:GetService("UserInputService")
-    local marker = Instance.new("Part")
-    marker.Anchored, marker.CanCollide, marker.CanQuery = true, false, false
-    marker.Size, marker.Material, marker.Transparency = Vector3.new(10, 0.3, 1.5), Enum.Material.Neon, 0.35
-    marker.Color = RawrLyrics.Ctx.Library.AccentColor
-    marker.Parent = workspace.CurrentCamera
-    RawrLyrics.Marker = marker
-    local dragging, target = false, nil
+    local input, library = game:GetService("UserInputService"), RawrLyrics.Ctx.Library
+    local box = library:Create("TextButton", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(RawrLyrics.Options.ScreenX, RawrLyrics.Options.ScreenY),
+        Size = UDim2.fromOffset(260, 44), AutoButtonColor = false,
+        BackgroundColor3 = library.MainColor, BorderColor3 = library.AccentColor,
+        TextColor3 = library.FontColor, Font = library.Font, TextSize = 14,
+        Text = "drag me - right click to lock", ZIndex = 400, Parent = library.ScreenGui,
+    })
+    RawrLyrics.Marker = box
 
-    table.insert(RawrLyrics.Connections, game:GetService("RunService").RenderStepped:Connect(function()
-        local camera, mouse = workspace.CurrentCamera, input:GetMouseLocation()
-        local ray = camera:ViewportPointToRay(mouse.X, mouse.Y)
-        local hit = workspace:Raycast(ray.Origin, ray.Direction * 500, RawrLyrics.Params())
-        if not hit then return end
-        local look = (hit.Position - camera.CFrame.Position) * Vector3.new(1, 0, 1)
-        look = look.Magnitude > 0.01 and look.Unit or Vector3.new(0, 0, -1)
-        target = CFrame.lookAt(hit.Position, hit.Position + look)
-        marker.CFrame = target
-    end))
-    table.insert(RawrLyrics.Connections, input.InputBegan:Connect(function(key, processed)
-        if key.UserInputType == Enum.UserInputType.MouseButton2 then
-            RawrLyrics.StopPlacing()
-        elseif not processed and (key.UserInputType == Enum.UserInputType.MouseButton1 or key.UserInputType == Enum.UserInputType.Touch) then
-            dragging = true
-        end
-    end))
-    table.insert(RawrLyrics.Connections, input.InputEnded:Connect(function(key)
-        if dragging and target and (key.UserInputType == Enum.UserInputType.MouseButton1 or key.UserInputType == Enum.UserInputType.Touch) then
-            RawrLyrics.Locked = target
-            RawrLyrics.StopPlacing()
-            RawrLyrics.Reset()
-            RawrLyrics.Refresh()
-        end
+    local function Lock()
+        RawrLyrics.Options.ScreenX = box.Position.X.Scale
+        RawrLyrics.Options.ScreenY = box.Position.Y.Scale
+        RawrLyrics.Options.ScreenLock = true
+        RawrLyrics.StopPlacing()
+        RawrLyrics.Changed_(true)
+    end
+
+    table.insert(RawrLyrics.Connections, box.MouseButton2Click:Connect(Lock))
+    table.insert(RawrLyrics.Connections, box.InputBegan:Connect(function(key)
+        local touch = key.UserInputType == Enum.UserInputType.Touch
+        if key.UserInputType ~= Enum.UserInputType.MouseButton1 and not touch then return end
+        local start, from = key.Position, box.Position
+        repeat
+            local now = touch and key.Position or input:GetMouseLocation() - game:GetService("GuiService"):GetGuiInset()
+            local view = library.ScreenGui.AbsoluteSize
+            box.Position = UDim2.fromScale(
+                math.clamp(from.X.Scale + (now.X - start.X) / view.X, 0.05, 0.95),
+                math.clamp(from.Y.Scale + (now.Y - start.Y) / view.Y, 0.05, 0.95))
+            game:GetService("RunService").RenderStepped:Wait()
+        until (touch and key.UserInputState == Enum.UserInputState.End)
+            or (not touch and not input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
+        if touch then Lock() end
     end))
 end
 
@@ -5774,56 +5820,19 @@ function RawrLyrics.Slider(name, key, low, high, step, unit, when)
     }, { BackgroundColor3 = "AccentColor" })
 end
 
--- custom color picker: click to open hue / saturation / brightness bars
-function RawrLyrics.Picker(name, key, when)
-    local ctx, open, hsv = RawrLyrics.Ctx, false, { 0, 0, 1 }
-    local swatch, bars, frame = nil, {}, nil
-    frame = RawrLyrics.Frame(20, when, function()
-        local ok, color = pcall(Color3.fromHex, RawrLyrics.Options[key])
-        swatch.BackgroundColor3 = ok and color or Color3.new(1, 1, 1)
-        frame.Size = UDim2.new(1, -6, 0, open and 62 or 20)
-        for _, bar in ipairs(bars) do bar.Visible = open end
-    end)
-    frame.ClipsDescendants = true
-    RawrLyrics.Label(frame, name)
-    swatch = ctx.New("Frame", {
-        Name = "\0", Parent = frame, Position = UDim2.new(1, -36, 0, 4), Size = UDim2.new(0, 30, 0, 11),
-        BorderColor3 = Color3.new(0, 0, 0), ZIndex = 4,
-    })
-    for i = 1, 3 do
-        local bar = RawrLyrics.Bar(frame, 22 + (i - 1) * 13, function(alpha)
-            hsv[i] = alpha
-            RawrLyrics.Options[key] = Color3.fromHSV(hsv[1], hsv[2], hsv[3]):ToHex()
-            RawrLyrics.Refresh()
-        end, function() RawrLyrics.Changed_(true) end)
-        bar.BackgroundColor3 = Color3.new(1, 1, 1)
-        local points = {}
-        for p = 0, 6 do
-            points[p + 1] = ColorSequenceKeypoint.new(p / 6, i == 1 and Color3.fromHSV(p / 6, 1, 1)
-                or i == 2 and Color3.fromHSV(0, p / 6, 1) or Color3.fromHSV(0, 0, p / 6))
-        end
-        local gradient = Instance.new("UIGradient")
-        gradient.Color = ColorSequence.new(points)
-        gradient.Parent = bar
-        table.insert(bars, bar)
-    end
-    ctx.Connect(frame.MouseButton1Click, function()
-        open = not open
-        local ok, color = pcall(Color3.fromHex, RawrLyrics.Options[key])
-        if ok then hsv[1], hsv[2], hsv[3] = color:ToHSV() end
-        RawrLyrics.Refresh()
-    end)
-end
-
 function RawrLyrics.Setup(ctx)
     if RawrLyrics.Running then RawrLyrics.Enable(false) end
-    RawrLyrics.Ctx, RawrLyrics.Rows, RawrLyrics.Locked = ctx, {}, nil
+    RawrLyrics.Ctx, RawrLyrics.Rows = ctx, {}
     pcall(function()
         local saved = game:GetService("HttpService"):JSONDecode(readfile(ctx.Folder .. "/lyrics3d.json"))
         for key, value in pairs(saved) do
             if type(value) == type(RawrLyrics.Defaults[key]) then RawrLyrics.Options[key] = value end
         end
     end)
+
+    if not table.find({ "White", "Accent", "Rainbow" }, RawrLyrics.Options.Color) then
+        RawrLyrics.Options.Color = "White"
+    end
 
     ctx.Items["SettingsTab"] = ctx.New("TextButton", {
         Name = "\0", Font = ctx.Library.Font, TextSize = 14, Parent = ctx.Items["LyricsFrame"],
@@ -5843,8 +5852,8 @@ function RawrLyrics.Setup(ctx)
 
     local function Bricks() return RawrLyrics.Options.Look == "Bricks" end
     local function Text() return RawrLyrics.Options.Look == "Text" end
-    local function Centered() return Text() and RawrLyrics.Options.Mode == "Centered" and not RawrLyrics.Locked end
-    local function Placed() return not Centered() and not RawrLyrics.Locked end
+    local function Free() return Text() and not RawrLyrics.Options.ScreenLock end
+    local function Placed() return Bricks() or (Free() and RawrLyrics.Options.Mode == "World") end
 
     -- the on/off switch is never saved, so 3D lyrics always start off
     local state
@@ -5857,7 +5866,7 @@ function RawrLyrics.Setup(ctx)
 
     RawrLyrics.Header("STYLE")
     RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
-    RawrLyrics.Choice("Text style", "Mode", { { "Centered", "Centered" }, { "In world", "World" } }, Text)
+    RawrLyrics.Choice("Text style", "Mode", { { "Centered", "Centered" }, { "In world", "World" } }, Free)
     RawrLyrics.Choice("Font", "Font", {
         { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" },
         { "Bangers", "Bangers" }, { "Creepy", "Creepster" }, { "SciFi", "SciFi" }, { "Antique", "Antique" },
@@ -5869,28 +5878,21 @@ function RawrLyrics.Setup(ctx)
     RawrLyrics.Choice("Material", "Material", { { "Brick", "Brick" }, { "Smooth", "SmoothPlastic" }, { "Neon", "Neon" },
         { "Wood", "WoodPlanks" }, { "Glass", "Glass" }, { "Slate", "Slate" }, { "Ice", "Ice" }, { "Metal", "Metal" } }, Bricks)
     RawrLyrics.Slider("Thickness", "Depth", 0.4, 2.4, 0.2, "x", Bricks)
-    RawrLyrics.Choice("Animation", "Animation", { { "Rise", "Rise" }, { "Drop", "Drop" }, { "Fade", "Fade" } })
+    RawrLyrics.Choice("Animation", "Animation", { { "Rise", "Rise" }, { "Drop", "Drop" }, { "Fade", "Fade" } }, Text)
 
     RawrLyrics.Header("POSITION")
     RawrLyrics.Slider("Letter height", "Size", 0.6, 6, 0.2, " studs")
-    RawrLyrics.Choice("Placement", "Placement", { { "Around you", "Around" }, { "In front", "Front" } }, Placed)
     RawrLyrics.Slider("Distance", "Distance", 6, 50, 1, " studs", Placed)
-    RawrLyrics.Slider("Height", "Height", -4, 10, 0.5, " studs", Text)
-    RawrLyrics.Choice("Old lines kept", "Keep", { { "None", 0 }, { "1", 1 }, { "2", 2 }, { "4", 4 } },
-        function() return Bricks() and Placed() and RawrLyrics.Options.Placement == "Around" end)
-    RawrLyrics.Button("Drag and lock position", RawrLyrics.StartPlacing)
-    RawrLyrics.Button("Unlock position", function()
-        RawrLyrics.Locked = nil
+    RawrLyrics.Slider("Height", "Height", -4, 10, 0.5, " studs", Free)
+    RawrLyrics.Button("Drag and lock on screen", RawrLyrics.StartPlacing, Text)
+    RawrLyrics.Button("Unlock from screen", function()
+        RawrLyrics.Options.ScreenLock = false
         RawrLyrics.Changed_(true)
-    end, function() return RawrLyrics.Locked ~= nil end)
+    end, function() return Text() and RawrLyrics.Options.ScreenLock end)
     RawrLyrics.Slider("Timing", "Offset", -1000, 1000, 50, " ms")
 
     RawrLyrics.Header("COLOR")
-    RawrLyrics.Choice("Mode", "Color", { { "Gradient", "Gradient" }, { "Solid", "Solid" }, { "Rainbow", "Rainbow" }, { "Theme", "Theme" } })
-    RawrLyrics.Picker("Color 1", "Color1", function()
-        return RawrLyrics.Options.Color == "Gradient" or RawrLyrics.Options.Color == "Solid"
-    end)
-    RawrLyrics.Picker("Color 2", "Color2", function() return RawrLyrics.Options.Color == "Gradient" end)
+    RawrLyrics.Choice("Color", "Color", { { "White", "White" }, { "Accent", "Accent" }, { "Rainbow", "Rainbow" } })
     RawrLyrics.Refresh()
 end
 
