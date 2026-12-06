@@ -5122,7 +5122,7 @@ RawrLyrics = {
     Running = false, Ctx = nil, Groups = {}, Pool = {}, Glyphs = {}, Accents = {},
     Rows = {}, Connections = {}, Turn = 0,
     Defaults = {
-        Look = "Bricks", Layout = "Standing", Mode = "Centered",
+        Look = "Bricks", Layout = "Standing", Mode = "Centered", BrickAnim = "Rise", Idle = "None",
         Size = 1.8, Distance = 30, Height = 0, Offset = 0, Depth = 1,
         Material = "Brick", Animation = "Rise", Font = "GothamBlack",
         Color = "White",
@@ -5442,8 +5442,8 @@ end
 
 function RawrLyrics.BuildBricks(rows, camera)
     local options = RawrLyrics.Options
-    local orbit = options.Look == "Orbit"
-    local flat = options.Layout == "Flat" and not orbit
+    local orbit = options.Layout == "Orbit"
+    local flat = options.Layout == "Flat"
     local radius = options.Distance
     local unit = options.Size / 5
     local angle = RawrLyrics.NextAngle()
@@ -5710,8 +5710,50 @@ end
 function RawrLyrics.Show(rows, camera)
     local options = RawrLyrics.Options
     RawrLyrics.Retire(0)
-    if options.Look ~= "Text" and RawrLyrics.BuildBricks(rows, camera) then return end
+    if options.Look == "Bricks" and RawrLyrics.BuildBricks(rows, camera) then return end
     RawrLyrics.BuildText(rows, camera)
+end
+
+-- how a brick arrives (offset from its place, shrinking to zero as t goes 0 -> 1) and how it idles
+function RawrLyrics.Entrance(brick, t, origin, here)
+    local options = RawrLyrics.Options
+    local e = (1 - t) ^ 3
+    local seed = brick.Seed
+    if not seed then
+        seed = Vector3.new(math.random() * 2 - 1, math.random() * 2 - 1, math.random() * 2 - 1)
+        brick.Seed = seed
+    end
+    local offset
+    local style = options.BrickAnim
+    if style == "Drop" then
+        offset = Vector3.new(0, 7 * e, 0)
+    elseif style == "Scatter" then
+        offset = seed * 9 * e
+    elseif style == "Spiral" then
+        local angle = e * 7 + seed.X * 3
+        offset = Vector3.new(math.cos(angle) * 6 * e, -3 * e, math.sin(angle) * 6 * e)
+    elseif style == "Slide" then
+        offset = Vector3.new((seed.X >= 0 and 1 or -1) * 14 * e, 0, 0)
+    elseif style == "Fly" then
+        offset = (origin - here) * e * 0.9
+    elseif style == "Fade" then
+        offset = Vector3.zero
+    else
+        offset = Vector3.new(0, -4 * e, 0)
+    end
+    local idle = options.Idle
+    if idle ~= "None" and t >= 1 then
+        local now = os.clock()
+        local x = brick.Target.X
+        if idle == "Float" then
+            offset += Vector3.new(0, math.sin(now * 1.6 + seed.X * 3) * 0.12 * options.Size, 0)
+        elseif idle == "Ripple" then
+            offset += Vector3.new(0, math.sin(now * 3 - x * 0.4) * 0.22 * options.Size, 0)
+        elseif idle == "Sway" then
+            offset += Vector3.new(math.sin(now * 1.2 + brick.Target.Y * 0.3) * 0.25 * options.Size, 0, 0)
+        end
+    end
+    return offset
 end
 
 function RawrLyrics.Animate(group, camera, ms)
@@ -5765,13 +5807,13 @@ function RawrLyrics.Animate(group, camera, ms)
                 brick.Label.TextStrokeColor3 = light > 0.55 and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
             end
         end
-        local frame = anchor * brick.Target - Vector3.new(0, (1 - t) ^ 3 * 4, 0)
+        local frame = anchor * brick.Target + RawrLyrics.Entrance(brick, t, origin, (anchor * brick.Target).Position)
         if brick.Pop then
             -- gentle sway of the ring, and the word being sung steps toward you and glows
             local sway = math.sin(os.clock() * 0.5) * 0.06
             frame = anchor * CFrame.new(0, 0, RawrLyrics.Options.Distance) * CFrame.Angles(0, sway, 0)
                 * CFrame.new(0, 0, -RawrLyrics.Options.Distance) * brick.Target
-                - Vector3.new(0, (1 - t) ^ 3 * 4, 0)
+                + RawrLyrics.Entrance(brick, t, origin, (anchor * brick.Target).Position)
             local glow = group.Retired and 0 or math.clamp(1 - (ms - brick.WordTime) / 700, 0, 1)
             if ms < brick.WordTime then glow = 0 end
             if glow > 0 or brick.Glow then
@@ -6100,8 +6142,7 @@ function RawrLyrics.Setup(ctx)
         SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) })
     ctx.Connect(ctx.Items["SettingsTab"].MouseButton1Click, function() ctx.SelectTab("settings") end)
 
-    local function Bricks() return RawrLyrics.Options.Look ~= "Text" end
-    local function Standard() return RawrLyrics.Options.Look == "Bricks" end
+    local function Bricks() return RawrLyrics.Options.Look == "Bricks" end
     local function Text() return RawrLyrics.Options.Look == "Text" end
     local function Placed() return Bricks() or (Text() and RawrLyrics.Options.Mode == "World") end
 
@@ -6115,7 +6156,7 @@ function RawrLyrics.Setup(ctx)
     ctx.Connect(toggle.MouseButton1Click, function() RawrLyrics.Enable(not RawrLyrics.Running) end)
 
     RawrLyrics.Header("STYLE")
-    RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" }, { "Orbit", "Orbit" } })
+    RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" } })
     RawrLyrics.Choice("Text style", "Mode", { { "Centered", "Centered" }, { "In world", "World" } }, Text)
     RawrLyrics.Choice("Font", "Font", {
         { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" },
@@ -6124,7 +6165,11 @@ function RawrLyrics.Setup(ctx)
         { "Handwritten", "IndieFlower" }, { "Oswald", "Oswald" }, { "Sarpanch", "Sarpanch" },
         { "Typewriter", "SpecialElite" }, { "Nunito", "Nunito" },
     }, Text)
-    RawrLyrics.Choice("Layout", "Layout", { { "Standing", "Standing" }, { "Flat", "Flat" } }, Standard)
+    RawrLyrics.Choice("Layout", "Layout", { { "Standing", "Standing" }, { "Flat", "Flat" }, { "Orbit", "Orbit" } }, Bricks)
+    RawrLyrics.Choice("Entrance", "BrickAnim", { { "Rise", "Rise" }, { "Drop", "Drop" }, { "Scatter", "Scatter" },
+        { "Spiral", "Spiral" }, { "Slide", "Slide" }, { "Fly in", "Fly" }, { "Fade", "Fade" } }, Bricks)
+    RawrLyrics.Choice("Idle motion", "Idle", { { "None", "None" }, { "Float", "Float" }, { "Ripple", "Ripple" },
+        { "Sway", "Sway" } }, Bricks)
     RawrLyrics.Choice("Material", "Material", { { "Brick", "Brick" }, { "Smooth", "SmoothPlastic" }, { "Neon", "Neon" },
         { "Wood", "WoodPlanks" }, { "Glass", "Glass" }, { "Slate", "Slate" }, { "Ice", "Ice" }, { "Metal", "Metal" } }, Bricks)
     RawrLyrics.Slider("Thickness", "Depth", 0.4, 2.4, 0.2, "x", Bricks)
