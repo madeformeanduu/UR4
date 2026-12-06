@@ -5347,7 +5347,9 @@ end
 
 function RawrLyrics.BuildBricks(rows, camera)
     local options = RawrLyrics.Options
-    local flat = options.Layout == "Flat"
+    local orbit = options.Look == "Orbit"
+    local flat = options.Layout == "Flat" and not orbit
+    local radius = options.Distance
     local unit = options.Size / 5
     local angle = RawrLyrics.NextAngle()
     local anchor = RawrLyrics.Anchor(camera, angle)
@@ -5392,6 +5394,11 @@ function RawrLyrics.BuildBricks(rows, camera)
                 else
                     part.Size = Vector3.new(span, unit * 5, unit * options.Depth * 1.5)
                     target = CFrame.new(x + span / 2, (2.5 + (#prepared - rowIndex) * 7) * unit, 0)
+                    if orbit then
+                        local theta = (x + span / 2) / radius
+                        target = CFrame.new(radius * math.sin(theta), target.Y, radius * (1 - math.cos(theta)))
+                            * CFrame.Angles(0, -theta, 0)
+                    end
                 end
                 local gui = Instance.new("SurfaceGui")
                 gui.Face = Enum.NormalId.Back
@@ -5411,8 +5418,8 @@ function RawrLyrics.BuildBricks(rows, camera)
                 part.CFrame = anchor * target - Vector3.new(0, 4, 0)
                 part.Parent = camera
                 table.insert(group.Items, {
-                    Part = part, Target = target, Time = word.Time, Emphasis = word.Emphasis,
-                    Shade = 0.9, Plaque = true, Label = label,
+                    Part = part, Target = target, Time = word.Time, WordTime = word.Time, Emphasis = word.Emphasis,
+                    Shade = 0.9, Plaque = true, Label = label, Pop = orbit,
                 })
                 x += span + unit * 6
                 continue
@@ -5427,13 +5434,18 @@ function RawrLyrics.BuildBricks(rows, camera)
                 else
                     part.Size = Vector3.new(unit * length * 0.96, unit * 0.96, unit * options.Depth * 1.5)
                     target = CFrame.new(px, (5.5 - line + (#prepared - rowIndex) * 7) * unit, 0)
+                    if orbit then
+                        local theta = px / radius
+                        target = CFrame.new(radius * math.sin(theta), target.Y, radius * (1 - math.cos(theta)))
+                            * CFrame.Angles(0, -theta, 0)
+                    end
                 end
                 part.CFrame = anchor * target - Vector3.new(0, 4, 0)
                 part.Parent = camera
                 count += 1
                 table.insert(group.Items, {
                     Part = part, Target = target, Time = time,
-                    Emphasis = word.Emphasis,
+                    Emphasis = word.Emphasis, Pop = orbit, WordTime = word.Time,
                     Shade = 1 - math.max(line - 1, 0) * 0.06,
                 })
             end
@@ -5473,7 +5485,6 @@ function RawrLyrics.BuildText(rows, camera)
     local options = RawrLyrics.Options
     local ok, font = pcall(function() return Enum.Font[options.Font] end)
     font = ok and font or Enum.Font.GothamBlack
-    local neon = options.Look == "Neon"
     local follow = options.Mode == "Centered"
     local height = follow and 1.4 * options.Size / 1.8 or options.Size
 
@@ -5521,7 +5532,7 @@ function RawrLyrics.BuildText(rows, camera)
                 W = item.Width / totalW, H = height / totalH,
                 Emphasis = (utf8.len(item.Word.Text) or 0) > 6,
             }
-            for _, name in ipairs(neon and { "Label" } or { "Shadow", "Label" }) do
+            for _, name in ipairs({ "Shadow", "Label" }) do
                 local label = Instance.new("TextLabel")
                 label.AnchorPoint = Vector2.new(0.5, 0.5)
                 label.BackgroundTransparency = 1
@@ -5535,14 +5546,6 @@ function RawrLyrics.BuildText(rows, camera)
                 label.Size = UDim2.fromScale(entry.W, entry.H)
                 label.Parent = gui
                 entry[name] = label
-                if neon then
-                    -- glowing tube look: bright core with a thick coloured outline
-                    local stroke = Instance.new("UIStroke")
-                    stroke.Thickness = 2.5
-                    stroke.Transparency = 1
-                    stroke.Parent = label
-                    entry.Stroke = stroke
-                end
             end
             table.insert(group.Items, entry)
         end
@@ -5555,7 +5558,7 @@ end
 function RawrLyrics.Show(rows, camera)
     local options = RawrLyrics.Options
     RawrLyrics.Retire(0)
-    if options.Look == "Bricks" and RawrLyrics.BuildBricks(rows, camera) then return end
+    if options.Look ~= "Text" and RawrLyrics.BuildBricks(rows, camera) then return end
     RawrLyrics.BuildText(rows, camera)
 end
 
@@ -5577,17 +5580,9 @@ function RawrLyrics.Animate(group, camera, ms)
             local shift = style == "Fade" and 0 or (1 - eased) * word.H * (style == "Drop" and -0.8 or 0.8)
             word.Label.Position = UDim2.fromScale(word.CX, word.CY + shift)
             word.Label.TextTransparency = 1 - alpha
-            if word.Stroke then
-                local color = RawrLyrics.ColorFor(word.Emphasis)
-                word.Stroke.Color = color
-                word.Stroke.Transparency = 1 - alpha * 0.85
-                word.Stroke.Thickness = 2.5 + math.sin(os.clock() * 3 + word.Time) * 0.7
-                word.Label.TextColor3 = color:Lerp(Color3.new(1, 1, 1), 0.7)
-            else
-                word.Shadow.Position = UDim2.fromScale(word.CX + word.H * 0.03, word.CY + shift + word.H * 0.07)
-                word.Shadow.TextTransparency = 1 - alpha * 0.55
-                word.Label.TextColor3 = RawrLyrics.ColorFor(word.Emphasis)
-            end
+            word.Shadow.Position = UDim2.fromScale(word.CX + word.H * 0.03, word.CY + shift + word.H * 0.07)
+            word.Shadow.TextTransparency = 1 - alpha * 0.55
+            word.Label.TextColor3 = RawrLyrics.ColorFor(word.Emphasis)
         end
         return true
     end
@@ -5609,7 +5604,7 @@ function RawrLyrics.Animate(group, camera, ms)
             if brick.Label then brick.Label.TextTransparency = alpha end
         end
         local color = RawrLyrics.ColorFor(brick.Emphasis)
-        if brick.Color ~= color then
+        if brick.Color ~= color and not (brick.Pop and brick.Glow) then
             brick.Color = color
             brick.Part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
             if brick.Label then
@@ -5619,6 +5614,24 @@ function RawrLyrics.Animate(group, camera, ms)
             end
         end
         local frame = anchor * brick.Target - Vector3.new(0, (1 - t) ^ 3 * 4, 0)
+        if brick.Pop then
+            -- gentle sway of the ring, and the word being sung steps toward you and glows
+            local sway = math.sin(os.clock() * 0.5) * 0.06
+            frame = anchor * CFrame.new(0, 0, RawrLyrics.Options.Distance) * CFrame.Angles(0, sway, 0)
+                * CFrame.new(0, 0, -RawrLyrics.Options.Distance) * brick.Target
+                - Vector3.new(0, (1 - t) ^ 3 * 4, 0)
+            local glow = group.Retired and 0 or math.clamp(1 - (ms - brick.WordTime) / 700, 0, 1)
+            if ms < brick.WordTime then glow = 0 end
+            if glow > 0 or brick.Glow then
+                frame *= CFrame.new(0, 0, glow * glow * RawrLyrics.Options.Size * 0.9)
+                local color = RawrLyrics.ColorFor(brick.Emphasis):Lerp(Color3.new(1, 1, 1), glow * 0.7)
+                if not brick.Label then
+                    brick.Part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
+                    brick.Color = nil
+                end
+                brick.Glow = glow > 0
+            end
+        end
         if pull > 0 then
             frame += (origin - frame.Position) * pull
         end
@@ -5935,8 +5948,9 @@ function RawrLyrics.Setup(ctx)
         SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) })
     ctx.Connect(ctx.Items["SettingsTab"].MouseButton1Click, function() ctx.SelectTab("settings") end)
 
-    local function Bricks() return RawrLyrics.Options.Look == "Bricks" end
-    local function Text() return RawrLyrics.Options.Look ~= "Bricks" end
+    local function Bricks() return RawrLyrics.Options.Look ~= "Text" end
+    local function Standard() return RawrLyrics.Options.Look == "Bricks" end
+    local function Text() return RawrLyrics.Options.Look == "Text" end
     local function Placed() return Bricks() or (Text() and RawrLyrics.Options.Mode == "World") end
 
     -- the on/off switch is never saved, so 3D lyrics always start off
@@ -5949,7 +5963,7 @@ function RawrLyrics.Setup(ctx)
     ctx.Connect(toggle.MouseButton1Click, function() RawrLyrics.Enable(not RawrLyrics.Running) end)
 
     RawrLyrics.Header("STYLE")
-    RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" }, { "Neon", "Neon" } })
+    RawrLyrics.Choice("Type", "Look", { { "Bricks", "Bricks" }, { "Text", "Text" }, { "Orbit", "Orbit" } })
     RawrLyrics.Choice("Text style", "Mode", { { "Centered", "Centered" }, { "In world", "World" } }, Text)
     RawrLyrics.Choice("Font", "Font", {
         { "Bold", "GothamBlack" }, { "Rounded", "FredokaOne" }, { "Comic", "LuckiestGuy" }, { "Pixel", "Arcade" },
@@ -5958,7 +5972,7 @@ function RawrLyrics.Setup(ctx)
         { "Handwritten", "IndieFlower" }, { "Oswald", "Oswald" }, { "Sarpanch", "Sarpanch" },
         { "Typewriter", "SpecialElite" }, { "Nunito", "Nunito" },
     }, Text)
-    RawrLyrics.Choice("Layout", "Layout", { { "Standing", "Standing" }, { "Flat", "Flat" } }, Bricks)
+    RawrLyrics.Choice("Layout", "Layout", { { "Standing", "Standing" }, { "Flat", "Flat" } }, Standard)
     RawrLyrics.Choice("Material", "Material", { { "Brick", "Brick" }, { "Smooth", "SmoothPlastic" }, { "Neon", "Neon" },
         { "Wood", "WoodPlanks" }, { "Glass", "Glass" }, { "Slate", "Slate" }, { "Ice", "Ice" }, { "Metal", "Metal" } }, Bricks)
     RawrLyrics.Slider("Thickness", "Depth", 0.4, 2.4, 0.2, "x", Bricks)
