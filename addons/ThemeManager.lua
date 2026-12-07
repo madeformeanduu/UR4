@@ -128,7 +128,6 @@ local ThemeManager = {} do
 			Text = 'Background image',
 			Default = '',
 			Placeholder = 'asset id, link or file',
-			Finished = true,
 			Tooltip = 'Shows behind the menu. Lower Background / Main color transparency to see it',
 		})
 		groupbox:AddSlider('ThemeManager_BgImageAlpha', {
@@ -136,9 +135,30 @@ local ThemeManager = {} do
 		})
 		groupbox:AddLabel('Image tint'):AddColorPicker('ThemeManager_BgImageTint', { Default = Color3.new(1, 1, 1), Title = 'Image tint' })
 
+		local pending = 0
 		local function UpdateImage()
 			if self.Applying then return end
-			self:UpdateBackgroundImage()
+			-- wait until typing / pasting stops so a link is not downloaded letter by letter
+			pending += 1
+			local mine = pending
+			task.delay(0.6, function()
+				if mine ~= pending then return end
+
+				-- the picture sits behind the menu, so make the backgrounds see-through the first time
+				if Options.ThemeManager_BgImage.Value ~= '' then
+					for _, field in next, { 'BackgroundColor', 'MainColor' } do
+						local picker = Options[field]
+						if picker and (picker.Transparency or 0) == 0 then
+							self.Applying = true
+							picker:SetValueRGB(picker.Value, 0.5)
+							self.Applying = false
+						end
+					end
+					self:ThemeUpdate()
+				end
+
+				self:UpdateBackgroundImage()
+			end)
 		end
 
 		groupbox:AddDivider()
