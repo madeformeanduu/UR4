@@ -1,285 +1,402 @@
 local httpService = game:GetService('HttpService')
-local ThemeManager = {} do
-	ThemeManager.Folder = 'LinoriaLibSettings'
-	-- if not isfolder(ThemeManager.Folder) then makefolder(ThemeManager.Folder) end
 
-	ThemeManager.Library = nil
-	ThemeManager.BuiltInThemes = {
-		['Default'] 		= { 1, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1c1c1c","AccentColor":"ffcbcb","BackgroundColor":"141414","OutlineColor":"323232"}') },
-		['BBot'] 			= { 2, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1e1e1e","AccentColor":"7e48a3","BackgroundColor":"232323","OutlineColor":"141414"}') },
-		['Fatality']		= { 3, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1e1842","AccentColor":"c50754","BackgroundColor":"191335","OutlineColor":"3c355d"}') },
-		['Jester'] 			= { 4, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"242424","AccentColor":"db4467","BackgroundColor":"1c1c1c","OutlineColor":"373737"}') },
-		['Mint'] 			= { 5, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"242424","AccentColor":"3db488","BackgroundColor":"1c1c1c","OutlineColor":"373737"}') },
-		['Tokyo Night'] 	= { 6, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"191925","AccentColor":"6759b3","BackgroundColor":"16161f","OutlineColor":"323232"}') },
-		['Ubuntu'] 			= { 7, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"3e3e3e","AccentColor":"e2581e","BackgroundColor":"323232","OutlineColor":"191919"}') },
-		['Quartz'] 			= { 8, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"232330","AccentColor":"426e87","BackgroundColor":"1d1b26","OutlineColor":"27232f"}') },
+local function sanitizeName(name)
+	if type(name) ~= 'string' then return nil end
+
+	name = name:gsub('[<>:"/\\|%?%*%c]', '')
+	name = name:match('^%s*(.-)%s*$')
+
+	if name == '' then return nil end
+	return name
+end
+
+local SaveManager = {} do
+	SaveManager.Folder = 'LinoriaLibSettings'
+	SaveManager.Ignore = {}
+	SaveManager.OnConfigLoaded = nil
+	SaveManager.LoadedConfig = nil
+	SaveManager.Parser = {
+		Toggle = {
+			Save = function(idx, object) 
+				return { type = 'Toggle', idx = idx, value = object.Value } 
+			end,
+			Load = function(idx, data)
+				if Toggles[idx] then 
+					Toggles[idx]:SetValue(data.value)
+				end
+			end,
+		},
+		Slider = {
+			Save = function(idx, object)
+				return { type = 'Slider', idx = idx, value = tostring(object.Value) }
+			end,
+			Load = function(idx, data)
+				if Options[idx] then 
+					Options[idx]:SetValue(data.value)
+				end
+			end,
+		},
+		Dropdown = {
+			Save = function(idx, object)
+				return { type = 'Dropdown', idx = idx, value = object.Value, multi = object.Multi }
+			end,
+			Load = function(idx, data)
+				if Options[idx] then 
+					Options[idx]:SetValue(data.value)
+				end
+			end,
+		},
+		ColorPicker = {
+			Save = function(idx, object)
+				return { type = 'ColorPicker', idx = idx, value = object.Value:ToHex(), transparency = object.Transparency }
+			end,
+			Load = function(idx, data)
+				if Options[idx] then 
+					Options[idx]:SetValueRGB(Color3.fromHex(data.value), data.transparency)
+				end
+			end,
+		},
+		KeyPicker = {
+			Save = function(idx, object)
+				return { type = 'KeyPicker', idx = idx, mode = object.Mode, key = object.Value }
+			end,
+			Load = function(idx, data)
+				if Options[idx] then 
+					Options[idx]:SetValue({ data.key, data.mode })
+				end
+			end,
+		},
+		Input = {
+			Save = function(idx, object)
+				return { type = 'Input', idx = idx, text = object.Value }
+			end,
+			Load = function(idx, data)
+				if Options[idx] and type(data.text) == 'string' then
+					Options[idx]:SetValue(data.text)
+				end
+			end,
+		},
 	}
 
-	local ColorFields = { "FontColor", "MainColor", "AccentColor", "BackgroundColor", "OutlineColor" }
-	-- these pickers get a transparency bar and drive Library.ColorTransparency
-	local TransparencyFields = { "BackgroundColor", "MainColor", "AccentColor" }
-
-	function ThemeManager:ApplyTheme(theme)
-		local customThemeData = self:GetCustomTheme(theme)
-		local data = customThemeData or (self.BuiltInThemes[theme] and self.BuiltInThemes[theme][2])
-
-		if not data then return end
-
-		-- custom themes are plain dictionaries, built-in themes are { index, dictionary }
-		for _, idx in next, ColorFields do
-			local col = data[idx]
-
-			if type(col) == 'string' then
-				local color = Color3.fromHex(col)
-				self.Library[idx] = color
-
-				if Options[idx] then
-					-- custom themes can carry a saved transparency, otherwise keep the current one
-					local t = tonumber(data[idx .. 'Transparency'])
-					if t == nil then t = Options[idx].Transparency end
-
-					Options[idx]:SetValueRGB(color, t)
-				end
-			end
-		end
-
-		-- background picture stored with custom themes
-		if Options.ThemeManager_BgImage and type(data.BackgroundImage) == 'string' then
-			self.Applying = true
-			Options.ThemeManager_BgImage:SetValue(data.BackgroundImage)
-			if tonumber(data.BackgroundImageTransparency) then
-				Options.ThemeManager_BgImageAlpha:SetValue(tonumber(data.BackgroundImageTransparency))
-			end
-			self.Applying = false
-		end
-
-		self:ThemeUpdate()
-		self:UpdateBackgroundImage()
-	end
-
-	function ThemeManager:UpdateBackgroundImage()
-		if not (Options and Options.ThemeManager_BgImage and self.Library.SetBackgroundImage) then return end
-		local tint = Options.ThemeManager_BgImageTint and Options.ThemeManager_BgImageTint.Value or Color3.new(1, 1, 1)
-		self.Library:SetBackgroundImage(Options.ThemeManager_BgImage.Value, Options.ThemeManager_BgImageAlpha.Value, tint)
-	end
-
-	function ThemeManager:ThemeUpdate()
-		-- This allows us to force apply themes without loading the themes tab :)
-		for i, field in next, ColorFields do
-			if Options and Options[field] then
-				self.Library[field] = Options[field].Value
-			end
-		end
-
-		for i, field in next, TransparencyFields do
-			if Options and Options[field] then
-				self.Library.ColorTransparency[field] = Options[field].Transparency or 0
-			end
-		end
-
-		self.Library.AccentColorDark = self.Library:GetDarkerColor(self.Library.AccentColor);
-		self.Library:UpdateColorsUsingRegistry()
-	end
-
-	function ThemeManager:LoadDefault()
-		local theme = 'Default'
-		local content = isfile(self.Folder .. '/themes/default.txt') and readfile(self.Folder .. '/themes/default.txt')
-
-		local isDefault = true
-		if content then
-			if self.BuiltInThemes[content] then
-				theme = content
-			elseif self:GetCustomTheme(content) then
-				theme = content
-				isDefault = false;
-			end
-		elseif self.BuiltInThemes[self.DefaultTheme] then
-			theme = self.DefaultTheme
-		end
-
-		if isDefault then
-			Options.ThemeManager_ThemeList:SetValue(theme)
-		else
-			self:ApplyTheme(theme)
+	function SaveManager:SetIgnoreIndexes(list)
+		for _, key in next, list do
+			self.Ignore[key] = true
 		end
 	end
 
-	function ThemeManager:SaveDefault(theme)
-		writefile(self.Folder .. '/themes/default.txt', theme)
+	function SaveManager:SetOnConfigLoaded(fn)
+		self.OnConfigLoaded = fn
 	end
 
-	function ThemeManager:CreateThemeManager(groupbox)
-		-- Transparency = 0 gives these pickers a transparency bar (left = clear, right = solid)
-		groupbox:AddLabel('Background color'):AddColorPicker('BackgroundColor', { Default = self.Library.BackgroundColor, Transparency = 0 });
-		groupbox:AddLabel('Main color')	:AddColorPicker('MainColor', { Default = self.Library.MainColor, Transparency = 0 });
-		groupbox:AddLabel('Accent color'):AddColorPicker('AccentColor', { Default = self.Library.AccentColor, Transparency = 0 });
-		groupbox:AddLabel('Outline color'):AddColorPicker('OutlineColor', { Default = self.Library.OutlineColor });
-		groupbox:AddLabel('Font color')	:AddColorPicker('FontColor', { Default = self.Library.FontColor });
+	function SaveManager:SetFolder(folder)
+		self.Folder = folder;
+		self:BuildFolderTree()
+	end
 
-		local ThemesArray = {}
-		for Name, Theme in next, self.BuiltInThemes do
-			table.insert(ThemesArray, Name)
+	function SaveManager:GetConfigPath(name)
+		return self.Folder .. '/settings/' .. name .. '.json'
+	end
+
+	function SaveManager:GetAutoloadPath()
+		return self.Folder .. '/settings/autoload.txt'
+	end
+
+	function SaveManager:ConfigExists(name)
+		name = sanitizeName(name)
+		return name ~= nil and isfile(self:GetConfigPath(name))
+	end
+
+	function SaveManager:GetAutoloadName()
+		local path = self:GetAutoloadPath()
+		if not isfile(path) then return nil end
+
+		local ok, content = pcall(readfile, path)
+		if not ok then return nil end
+
+		return sanitizeName(content)
+	end
+
+	function SaveManager:SetAutoload(name)
+		name = sanitizeName(name)
+		if not name then
+			return false, 'no config file is selected'
 		end
 
-		table.sort(ThemesArray, function(a, b) return self.BuiltInThemes[a][1] < self.BuiltInThemes[b][1] end)
-
-		groupbox:AddDivider()
-		groupbox:AddInput('ThemeManager_BgImage', {
-			Text = 'Background image',
-			Default = '',
-			Placeholder = 'asset id, link or file',
-			Finished = true,
-			Tooltip = 'Shows behind the menu. Lower Background / Main color transparency to see it',
-		})
-		groupbox:AddSlider('ThemeManager_BgImageAlpha', {
-			Text = 'image transparency', Default = 0.5, Min = 0, Max = 1, Rounding = 2, Compact = true,
-		})
-		groupbox:AddLabel('Image tint'):AddColorPicker('ThemeManager_BgImageTint', { Default = Color3.new(1, 1, 1), Title = 'Image tint' })
-
-		local function UpdateImage()
-			if self.Applying then return end
-			self:UpdateBackgroundImage()
+		if not isfile(self:GetConfigPath(name)) then
+			return false, 'config does not exist'
 		end
 
-		groupbox:AddDivider()
-		groupbox:AddDropdown('ThemeManager_ThemeList', { Text = 'Theme list', Values = ThemesArray, Default = 1 })
+		local ok, err = pcall(writefile, self:GetAutoloadPath(), name)
+		if not ok then
+			return false, 'failed to set autoload: ' .. tostring(err)
+		end
 
-		groupbox:AddButton('Set as default', function()
-			self:SaveDefault(Options.ThemeManager_ThemeList.Value)
-			self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_ThemeList.Value))
-		end)
+		if self.AutoloadLabel then
+			self.AutoloadLabel:SetText('Current autoload config: ' .. name)
+		end
 
-		Options.ThemeManager_ThemeList:OnChanged(function()
-			self:ApplyTheme(Options.ThemeManager_ThemeList.Value)
-		end)
+		return true
+	end
 
-		groupbox:AddDivider()
-		groupbox:AddInput('ThemeManager_CustomThemeName', { Text = 'Custom theme name' })
-		groupbox:AddDropdown('ThemeManager_CustomThemeList', { Text = 'Custom themes', Values = self:ReloadCustomThemes(), AllowNull = true, Default = 1 })
-		groupbox:AddDivider()
+	function SaveManager:ClearAutoload()
+		local path = self:GetAutoloadPath()
 
-		groupbox:AddButton('Save theme', function()
-			self:SaveCustomTheme(Options.ThemeManager_CustomThemeName.Value)
-
-			Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
-			Options.ThemeManager_CustomThemeList:SetValue(nil)
-		end):AddButton('Load theme', function()
-			self:ApplyTheme(Options.ThemeManager_CustomThemeList.Value)
-		end)
-
-		groupbox:AddButton('Refresh list', function()
-			Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
-			Options.ThemeManager_CustomThemeList:SetValue(nil)
-		end)
-
-		groupbox:AddButton('Set as default', function()
-			if Options.ThemeManager_CustomThemeList.Value ~= nil and Options.ThemeManager_CustomThemeList.Value ~= '' then
-				self:SaveDefault(Options.ThemeManager_CustomThemeList.Value)
-				self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_CustomThemeList.Value))
+		if isfile(path) then
+			local ok, err = pcall(delfile, path)
+			if not ok then
+				return false, 'failed to clear autoload: ' .. tostring(err)
 			end
-		end)
-
-		ThemeManager:LoadDefault()
-
-		local function UpdateTheme()
-			self:ThemeUpdate()
 		end
 
-		Options.BackgroundColor:OnChanged(UpdateTheme)
-		Options.MainColor:OnChanged(UpdateTheme)
-		Options.AccentColor:OnChanged(UpdateTheme)
-		Options.OutlineColor:OnChanged(UpdateTheme)
-		Options.FontColor:OnChanged(UpdateTheme)
-		Options.ThemeManager_BgImage:OnChanged(UpdateImage)
-		Options.ThemeManager_BgImageAlpha:OnChanged(UpdateImage)
-		Options.ThemeManager_BgImageTint:OnChanged(UpdateImage)
+		if self.AutoloadLabel then
+			self.AutoloadLabel:SetText('Current autoload config: none')
+		end
+
+		return true
 	end
 
-	function ThemeManager:GetCustomTheme(file)
-		if type(file) ~= 'string' or file == '' then
-			return nil
+	function SaveManager:BuildData()
+		local data = { objects = {} }
+
+		for idx, toggle in next, Toggles do
+			if self.Ignore[idx] then continue end
+			if not self.Parser[toggle.Type] then continue end
+
+			table.insert(data.objects, self.Parser[toggle.Type].Save(idx, toggle))
 		end
 
-		local path = self.Folder .. '/themes/' .. file
-		if not isfile(path) then
-			return nil
+		for idx, option in next, Options do
+			if not self.Parser[option.Type] then continue end
+			if self.Ignore[idx] then continue end
+
+			table.insert(data.objects, self.Parser[option.Type].Save(idx, option))
 		end
 
-		local data = readfile(path)
-		local success, decoded = pcall(httpService.JSONDecode, httpService, data)
+		return data
+	end
 
-		if not success then
-			return nil
+	function SaveManager:Encode(data)
+		local ok, encoded = pcall(httpService.JSONEncode, httpService, data or self:BuildData())
+		if not ok then
+			return nil, 'failed to encode data'
+		end
+		return encoded
+	end
+
+	function SaveManager:Decode(text)
+		if type(text) ~= 'string' then
+			return nil, 'nothing to import'
+		end
+
+		text = text:match('^%s*(.-)%s*$')
+		if text == '' then
+			return nil, 'nothing to import'
+		end
+
+		local ok, decoded = pcall(httpService.JSONDecode, httpService, text)
+		if not ok or type(decoded) ~= 'table' or type(decoded.objects) ~= 'table' then
+			return nil, 'invalid config json'
 		end
 
 		return decoded
 	end
 
-	function ThemeManager:SaveCustomTheme(file)
-		if file:gsub(' ', '') == '' then
-			return self.Library:Notify('Invalid file name for theme (empty)', 3)
+	function SaveManager:ApplyData(decoded, name)
+		local ordered = {}
+		for _, option in next, decoded.objects do
+			if option.type == 'Toggle' then
+				table.insert(ordered, option)
+			end
 		end
-
-		local theme = {}
-
-		for _, field in next, ColorFields do
-			theme[field] = Options[field].Value:ToHex()
-		end
-
-		-- also keep the transparency of the pickers that have one
-		for _, field in next, TransparencyFields do
-			theme[field .. 'Transparency'] = Options[field].Transparency or 0
-		end
-
-		theme.BackgroundImage = Options.ThemeManager_BgImage.Value
-		theme.BackgroundImageTransparency = Options.ThemeManager_BgImageAlpha.Value
-
-		writefile(self.Folder .. '/themes/' .. file .. '.json', httpService:JSONEncode(theme))
-	end
-
-	function ThemeManager:ReloadCustomThemes()
-		local list = listfiles(self.Folder .. '/themes')
-
-		local out = {}
-		for i = 1, #list do
-			local file = list[i]
-			if file:sub(-5) == '.json' then
-				-- i hate this but it has to be done ...
-
-				local pos = file:find('.json', 1, true)
-				local char = file:sub(pos, pos)
-
-				while char ~= '/' and char ~= '\\' and char ~= '' do
-					pos = pos - 1
-					char = file:sub(pos, pos)
-				end
-
-				if char == '/' or char == '\\' then
-					table.insert(out, file:sub(pos + 1))
-				end
+		for _, option in next, decoded.objects do
+			if option.type ~= 'Toggle' then
+				table.insert(ordered, option)
 			end
 		end
 
-		return out
+		for _, option in next, ordered do
+			local parser = self.Parser[option.type]
+			if parser and not self.Ignore[option.idx] then
+				task.spawn(function()
+					local ok, err = pcall(parser.Load, option.idx, option)
+					if not ok then
+						warn(string.format('[SaveManager] failed to load %q: %s', tostring(option.idx), tostring(err)))
+					end
+				end)
+			end
+		end
+		
+		task.delay(0.15, function()
+			if self.OnConfigLoaded then
+				local ok, err = pcall(self.OnConfigLoaded, name)
+				if not ok then
+					warn(string.format('[SaveManager] OnConfigLoaded errored for %q: %s', tostring(name), tostring(err)))
+				end
+			end
+		end)
 	end
 
-	function ThemeManager:SetLibrary(lib)
-		self.Library = lib
-	end
-
-	function ThemeManager:BuildFolderTree()
-		local paths = {}
-
-		-- build the entire tree if a path is like some-hub/phantom-forces
-		-- makefolder builds the entire tree on Synapse X but not other exploits
-
-		local parts = self.Folder:split('/')
-		for idx = 1, #parts do
-			paths[#paths + 1] = table.concat(parts, '/', 1, idx)
+	function SaveManager:CopyToClipboard(text)
+		local copy = setclipboard or toclipboard or (syn and syn.write_clipboard)
+		if not copy then
+			return false, 'your executor has no clipboard function'
 		end
 
-		table.insert(paths, self.Folder .. '/themes')
-		table.insert(paths, self.Folder .. '/settings')
+		local ok, err = pcall(copy, text)
+		if not ok then
+			return false, tostring(err)
+		end
+
+		return true
+	end
+
+	function SaveManager:Save(name)
+		name = sanitizeName(name)
+		if not name then
+			return false, 'no config file is selected'
+		end
+
+		local encoded, encodeErr = self:Encode()
+		if not encoded then
+			return false, encodeErr
+		end
+
+		local written, err = pcall(writefile, self:GetConfigPath(name), encoded)
+		if not written then
+			return false, 'failed to write file: ' .. tostring(err)
+		end
+
+		self.LoadedConfig = name
+		return true
+	end
+
+	function SaveManager:Load(name)
+		name = sanitizeName(name)
+		if not name then
+			return false, 'no config file is selected'
+		end
+
+		local file = self:GetConfigPath(name)
+		if not isfile(file) then return false, 'invalid file' end
+
+		local readOk, contents = pcall(readfile, file)
+		if not readOk then return false, 'failed to read file' end
+
+		local decoded = self:Decode(contents)
+		if not decoded then
+			return false, 'decode error'
+		end
+
+		self:ApplyData(decoded, name)
+		self.LoadedConfig = name
+		return true
+	end
+
+	function SaveManager:Delete(name)
+		name = sanitizeName(name)
+		if not name then
+			return false, 'no config file is selected'
+		end
+
+		local file = self:GetConfigPath(name)
+		if not isfile(file) then
+			return false, 'config does not exist'
+		end
+
+		local success, err = pcall(delfile, file)
+		if not success then
+			return false, 'failed to delete config: ' .. tostring(err)
+		end
+
+		if self:GetAutoloadName() == name then
+			self:ClearAutoload()
+		end
+
+		if self.LoadedConfig == name then
+			self.LoadedConfig = nil
+		end
+
+		return true
+	end
+
+	function SaveManager:GetExportPath(name)
+		return self.Folder .. '/exports/' .. name .. '.json'
+	end
+
+	function SaveManager:Export()
+		local data = self:BuildData()
+		local name = sanitizeName(self.LoadedConfig) or 'exported'
+		data.name = name
+
+		local encoded, encodeErr = self:Encode(data)
+		if not encoded then
+			return false, encodeErr
+		end
+
+		if not isfolder(self.Folder .. '/exports') then
+			makefolder(self.Folder .. '/exports')
+		end
+
+		local path = self:GetExportPath(name)
+		local written, writeErr = pcall(writefile, path, encoded)
+		if not written then
+			return false, 'failed to write file: ' .. tostring(writeErr)
+		end
+
+		local copied = self:CopyToClipboard(encoded)
+
+		return true, name, path, copied
+	end
+
+	function SaveManager:Import(text)
+		local decoded, err = self:Decode(text)
+		if not decoded then return false, err end
+
+		local base = sanitizeName(decoded.name) or 'imported'
+		local name = base
+		local n = 2
+
+		while isfile(self:GetConfigPath(name)) do
+			name = string.format('%s (%d)', base, n)
+			n = n + 1
+		end
+
+		decoded.name = nil
+
+		local encoded, encodeErr = self:Encode(decoded)
+		if not encoded then return false, encodeErr end
+
+		local written, writeErr = pcall(writefile, self:GetConfigPath(name), encoded)
+		if not written then
+			return false, 'failed to write file: ' .. tostring(writeErr)
+		end
+
+		return true, name, name ~= base
+	end
+
+	function SaveManager:IgnoreThemeSettings()
+		self:SetIgnoreIndexes({ 
+			"BackgroundColor", "MainColor", "AccentColor", "OutlineColor", "FontColor",
+			"ThemeManager_ThemeList", 'ThemeManager_CustomThemeList', 'ThemeManager_CustomThemeName',
+		})
+	end
+
+	-- optional: call this if you do NOT want the background image / transparency saved in configs
+	function SaveManager:IgnoreBackgroundSettings()
+		self:SetIgnoreIndexes({
+			'ThemeManager_BackgroundSource', 'ThemeManager_BackgroundScale',
+			'ThemeManager_BackgroundImageTransparency', 'ThemeManager_WindowTransparency',
+			'ThemeManager_GroupTransparency', 'ThemeManager_InlineTransparency',
+		})
+	end
+
+	function SaveManager:BuildFolderTree()
+		local paths = {
+			self.Folder,
+			self.Folder .. '/themes',
+			self.Folder .. '/settings',
+			self.Folder .. '/exports'
+		}
 
 		for i = 1, #paths do
 			local str = paths[i]
@@ -289,28 +406,188 @@ local ThemeManager = {} do
 		end
 	end
 
-	function ThemeManager:SetFolder(folder)
-		self.Folder = folder
-		self:BuildFolderTree()
+	function SaveManager:RefreshConfigList()
+		local ok, list = pcall(listfiles, self.Folder .. '/settings')
+		if not ok then return {} end
+
+		local out = {}
+		for i = 1, #list do
+			local name = list[i]:match('([^/\\]+)%.json$')
+			if name then
+				table.insert(out, name)
+			end
+		end
+
+		table.sort(out, function(a, b) return a:lower() < b:lower() end)
+		return out
 	end
 
-	function ThemeManager:CreateGroupBox(tab)
-		assert(self.Library, 'Must set ThemeManager.Library first!')
-		return tab:AddLeftGroupbox('Themes')
+	function SaveManager:SetLibrary(library)
+		self.Library = library
 	end
 
-	function ThemeManager:ApplyToTab(tab)
-		assert(self.Library, 'Must set ThemeManager.Library first!')
-		local groupbox = self:CreateGroupBox(tab)
-		self:CreateThemeManager(groupbox)
+	function SaveManager:LoadAutoloadConfig()
+		local name = self:GetAutoloadName()
+		if not name then return end
+
+		if not isfile(self:GetConfigPath(name)) then
+			self:ClearAutoload()
+			return
+		end
+
+		local success, err = self:Load(name)
+		if not success then
+			return self.Library:Notify('Failed to load autoload config: ' .. err)
+		end
+
+		self.Library:Notify(string.format('Auto loaded config %q', name))
 	end
 
-	function ThemeManager:ApplyToGroupbox(groupbox)
-		assert(self.Library, 'Must set ThemeManager.Library first!')
-		self:CreateThemeManager(groupbox)
+	function SaveManager:BuildConfigSection(tab)
+		assert(self.Library, 'Must set SaveManager.Library')
+
+		local section = tab:AddRightGroupbox('Configuration')
+
+		local function refreshList(select)
+			Options.SaveManager_ConfigList:SetValues(self:RefreshConfigList())
+			Options.SaveManager_ConfigList:SetValue(select)
+		end
+
+		section:AddInput('SaveManager_ConfigName',    { Text = 'Config name' })
+		section:AddDropdown('SaveManager_ConfigList', { Text = 'Config list', Values = self:RefreshConfigList(), AllowNull = true })
+
+		section:AddDivider()
+
+		section:AddButton('Create config', function()
+			local name = sanitizeName(Options.SaveManager_ConfigName.Value)
+
+			if not name then 
+				return self.Library:Notify('Invalid config name (empty)', 2)
+			end
+
+			if self:ConfigExists(name) then
+				return self.Library:Notify(string.format('Config %q already exists, use "Overwrite config"', name), 3)
+			end
+
+			local success, err = self:Save(name)
+			if not success then
+				return self.Library:Notify('Failed to save config: ' .. err)
+			end
+
+			self.Library:Notify(string.format('Created config %q', name))
+
+			refreshList(name)
+		end):AddButton('Load config', function()
+			local name = Options.SaveManager_ConfigList.Value
+
+			local success, err = self:Load(name)
+			if not success then
+				return self.Library:Notify('Failed to load config: ' .. err)
+			end
+
+			self.Library:Notify(string.format('Loaded config %q', name))
+		end)
+
+		section:AddButton('Overwrite config', function()
+			local name = Options.SaveManager_ConfigList.Value
+
+			local success, err = self:Save(name)
+			if not success then
+				return self.Library:Notify('Failed to overwrite config: ' .. err)
+			end
+
+			self.Library:Notify(string.format('Overwrote config %q', name))
+		end)
+
+		section:AddButton('Delete config', function()
+			local name = Options.SaveManager_ConfigList.Value
+
+			if not name then
+				return self.Library:Notify('No config selected', 2)
+			end
+
+			local success, err = self:Delete(name)
+			if not success then
+				return self.Library:Notify('Failed to delete config: ' .. err)
+			end
+
+			self.Library:Notify(string.format('Deleted config %q', name))
+
+			refreshList(nil)
+		end, true)
+
+		section:AddButton('Refresh list', function()
+			refreshList(nil)
+		end)
+
+		section:AddButton('Set as autoload', function()
+			local name = Options.SaveManager_ConfigList.Value
+
+			local success, err = self:SetAutoload(name)
+			if not success then
+				return self.Library:Notify('Failed to set autoload: ' .. err)
+			end
+
+			self.Library:Notify(string.format('Set %q to auto load', name))
+		end):AddButton('Clear autoload', function()
+			local success, err = self:ClearAutoload()
+			if not success then
+				return self.Library:Notify(err)
+			end
+
+			self.Library:Notify('Cleared autoload config')
+		end)
+
+		section:AddDivider()
+
+		section:AddInput('SaveManager_ImportText', { Text = 'Importing Configurations', Placeholder = 'json here' })
+		
+		section:AddButton('Export', function()
+			local ok, result, path, copied = self:Export()
+			if not ok then
+				return self.Library:Notify('Failed to export: ' .. tostring(result), 3)
+			end
+
+			if copied then
+				self.Library:Notify(string.format('Exported %q to %s.json and copied to clipboard', result, result), 3)
+			else
+				self.Library:Notify(string.format('Exported %q to %s.json', result, result), 3)
+			end
+		end)
+
+		section:AddButton('Import', function()
+			local text = Options.SaveManager_ImportText.Value
+
+			if type(text) ~= 'string' or text:match('^%s*$') then
+				return self.Library:Notify('Paste the config json in the box first', 3)
+			end
+
+			local ok, result, renamed = self:Import(text)
+			if not ok then
+				return self.Library:Notify('Failed to import: ' .. tostring(result), 3)
+			end
+
+			Options.SaveManager_ImportText:SetValue('')
+			refreshList(result)
+
+			if renamed then
+				self.Library:Notify(string.format('Imported as %q (name was taken)', result), 3)
+			else
+				self.Library:Notify(string.format('Imported config %q', result), 2)
+			end
+		end)
+
+		self.AutoloadLabel = section:AddLabel('Current autoload config: none', true)
+
+		local autoloadName = self:GetAutoloadName()
+		if autoloadName then
+			self.AutoloadLabel:SetText('Current autoload config: ' .. autoloadName)
+		end
+
+		self:SetIgnoreIndexes({ 'SaveManager_ConfigList', 'SaveManager_ConfigName', 'SaveManager_ImportText' })
 	end
 
-	ThemeManager:BuildFolderTree()
+	SaveManager:BuildFolderTree()
 end
 
-return ThemeManager
+return SaveManager
