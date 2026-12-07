@@ -227,6 +227,12 @@ local Library = {
     RiskColor = Color3.fromRGB(255, 50, 50),
 
     Black = Color3.new(0, 0, 0);
+    InlineColor = Color3.fromRGB(50, 50, 50);
+    ElementColor = Color3.fromRGB(28, 28, 28);
+    HoverColor = Color3.fromRGB(0, 85, 255);
+    TextStrokeColor = Color3.new(0, 0, 0);
+    PlaceholderColor = Color3.fromRGB(190, 190, 190);
+    Placeholders = setmetatable({}, { __mode = 'v' });
     Font = Enum.Font.Code,
 
     OpenedFrames = {};
@@ -329,6 +335,10 @@ function Library:Create(Class, Properties)
         _Instance[Property] = Value;
     end;
 
+    if Properties.PlaceholderColor3 ~= nil and _Instance:IsA('TextBox') and Properties.PlaceholderColor3 == Library.PlaceholderColor then
+        table.insert(Library.Placeholders, _Instance);
+    end;
+
     return _Instance;
 end;
 
@@ -353,12 +363,14 @@ end;
 function Library:ApplyTextStroke(Inst)
     Inst.TextStrokeTransparency = 1;
 
-    Library:Create('UIStroke', {
-        Color = Color3.new(0, 0, 0);
+    local Stroke = Library:Create('UIStroke', {
+        Color = Library.TextStrokeColor;
         Thickness = 1;
         LineJoinMode = Enum.LineJoinMode.Miter;
         Parent = Inst;
     });
+
+    Library:AddToRegistry(Stroke, { Color = 'TextStrokeColor' });
 end;
 
 function Library:CreateLabel(Properties, IsHud)
@@ -712,8 +724,9 @@ function Library:GetDarkerColor(Color)
     return Color3.fromHSV(H, S, V / 1.5);
 end;
 Library.AccentColorDark = Library:GetDarkerColor(Library.AccentColor);
+Library.GradientColor = Library:GetDarkerColor(Library.MainColor);
 
-Library.ColorTransparency = { BackgroundColor = 0; MainColor = 0; AccentColor = 0; };
+Library.ColorTransparency = { BackgroundColor = 0; MainColor = 0; AccentColor = 0; ElementColor = 0; FontColor = 0; TextStrokeColor = 0; };
 Library.TransparencyCache = {};   -- shared with the open/close fade in CreateWindow
 Library.IsOpen = false;
 Library.WindowOuter = nil;
@@ -732,7 +745,8 @@ function Library:SetTransparencyProp(Inst, Prop, Value)
     Inst[Prop] = Value;
 end;
 
--- applies the transparency of whatever color key an instance's background is registered to
+-- applies the transparency of whatever colour key an instance is registered to
+-- (backgrounds, text and the text stroke each have their own transparency slot)
 function Library:ApplyColorTransparency(Inst)
     local Window = Library.WindowOuter;
     if not Window or not Inst.Parent then return end;
@@ -740,14 +754,31 @@ function Library:ApplyColorTransparency(Inst)
     local Reg = Library.RegistryMap[Inst];
     if not Reg then return end;
 
-    local Key = Reg.Properties.BackgroundColor3;
+    local Gui = Inst:IsA('UIStroke') and Inst.Parent or Inst;
+    if not Gui:IsA('GuiObject') then return end;
+
+    -- only the main window, and not the search results list (zindex 30+)
+    if not Inst:IsDescendantOf(Window) or Gui.ZIndex >= 30 then return end;
+
+    local Properties = Reg.Properties;
+
+    if Inst:IsA('UIStroke') then
+        local T = type(Properties.Color) == 'string' and Library.ColorTransparency[Properties.Color];
+        if T then Library:SetTransparencyProp(Inst, 'Transparency', T) end;
+        return;
+    end;
+
+    local TextKey = Properties.TextColor3;
+    if type(TextKey) == 'string' and (Inst:IsA('TextLabel') or Inst:IsA('TextBox') or Inst:IsA('TextButton')) then
+        local T = Library.ColorTransparency[TextKey];
+        if T then Library:SetTransparencyProp(Inst, 'TextTransparency', T) end;
+    end;
+
+    local Key = Properties.BackgroundColor3;
     if type(Key) ~= 'string' then return end;
 
     local T = Library.ColorTransparency[Key];
     if T == nil then return end;
-
-    -- only the main window, and not the search results list (zindex 30+)
-    if not Inst:IsDescendantOf(Window) or Inst.ZIndex >= 30 then return end;
 
     Library:SetTransparencyProp(Inst, 'BackgroundTransparency', T);
 
@@ -774,6 +805,15 @@ function Library:AddToRegistry(Instance, Properties, IsHud)
 
     if IsHud then
         table.insert(Library.HudRegistry, Data);
+    end;
+
+    if (type(Properties.TextColor3) == 'string' and Instance:IsA('GuiObject'))
+        or (type(Properties.Color) == 'string' and Instance:IsA('UIStroke')) then
+        -- labels are registered before they are parented, so apply once they land in the window
+        Instance:GetPropertyChangedSignal('Parent'):Connect(function()
+            task.defer(Library.ApplyColorTransparency, Library, Instance);
+        end);
+        Library:ApplyColorTransparency(Instance);
     end;
 
     if Properties.BackgroundColor3 and Instance:IsA('GuiObject') then
@@ -816,9 +856,11 @@ function Library:UpdateColorsUsingRegistry()
             end
         end;
 
-        if Object.Properties.BackgroundColor3 then
-            Library:ApplyColorTransparency(Object.Instance);
-        end;
+        Library:ApplyColorTransparency(Object.Instance);
+    end;
+
+    for _, Box in next, Library.Placeholders do
+        if Box.Parent then Box.PlaceholderColor3 = Library.PlaceholderColor end;
     end;
 end;
 
@@ -1093,7 +1135,7 @@ do
             Position = UDim2.new(0, 5, 0, 0);
             Size = UDim2.new(1, -5, 1, 0);
             Font = Library.Font;
-            PlaceholderColor3 = Color3.fromRGB(190, 190, 190);
+            PlaceholderColor3 = Library.PlaceholderColor;
             PlaceholderText = 'Hex color',
             Text = '#FFFFFF',
             TextColor3 = Library.FontColor;
@@ -1306,8 +1348,8 @@ do
         Library:AddToRegistry(Highlight, { BackgroundColor3 = 'AccentColor'; });
         Library:AddToRegistry(SatVibMapInner, { BackgroundColor3 = 'BackgroundColor'; BorderColor3 = 'OutlineColor'; });
 
-        Library:AddToRegistry(HueBoxInner, { BackgroundColor3 = 'MainColor'; BorderColor3 = 'OutlineColor'; });
-        Library:AddToRegistry(RgbBoxBase.Frame, { BackgroundColor3 = 'MainColor'; BorderColor3 = 'OutlineColor'; });
+        Library:AddToRegistry(HueBoxInner, { BackgroundColor3 = 'ElementColor'; BorderColor3 = 'InlineColor'; });
+        Library:AddToRegistry(RgbBoxBase.Frame, { BackgroundColor3 = 'ElementColor'; BorderColor3 = 'InlineColor'; });
         Library:AddToRegistry(RgbBox, { TextColor3 = 'FontColor', });
         Library:AddToRegistry(HueBox, { TextColor3 = 'FontColor', });
 
@@ -2464,8 +2506,8 @@ do
             });
 
             Library:AddToRegistry(Inner, {
-                BackgroundColor3 = 'MainColor';
-                BorderColor3 = 'OutlineColor';
+                BackgroundColor3 = 'ElementColor';
+                BorderColor3 = 'InlineColor';
             });
 
             Library:OnHighlight(Outer, Outer,
@@ -2686,12 +2728,12 @@ do
         });
 
         Library:AddToRegistry(TextBoxInner, {
-            BackgroundColor3 = 'MainColor';
-            BorderColor3 = 'OutlineColor';
+            BackgroundColor3 = 'ElementColor';
+            BorderColor3 = 'InlineColor';
         });
 
         Library:OnHighlight(TextBoxOuter, TextBoxOuter,
-            { BorderColor3 = 'AccentColor' },
+            { BorderColor3 = 'HoverColor' },
             { BorderColor3 = 'Black' }
         );
 
@@ -2726,7 +2768,7 @@ do
             Size = UDim2.fromScale(5, 1),
 
             Font = Library.Font;
-            PlaceholderColor3 = Color3.fromRGB(190, 190, 190);
+            PlaceholderColor3 = Library.PlaceholderColor;
             PlaceholderText = Info.Placeholder or '';
 
             Text = Info.Default or '';
@@ -2869,8 +2911,8 @@ do
         });
 
         Library:AddToRegistry(ToggleInner, {
-            BackgroundColor3 = 'MainColor';
-            BorderColor3 = 'OutlineColor';
+            BackgroundColor3 = 'ElementColor';
+            BorderColor3 = 'InlineColor';
         });
 
         local ToggleLabel = Library:CreateLabel({
@@ -2899,7 +2941,7 @@ do
         });
 
         Library:OnHighlight(ToggleRegion, ToggleOuter,
-            { BorderColor3 = 'AccentColor' },
+            { BorderColor3 = 'HoverColor' },
             { BorderColor3 = 'Black' }
         );
 
@@ -2960,12 +3002,12 @@ do
 
         function Toggle:Display()
             Library:Tween(ToggleInner, 0.15, {
-                BackgroundColor3 = Toggle.Value and Library.AccentColor or Library.MainColor;
-                BorderColor3 = Toggle.Value and Library.AccentColorDark or Library.OutlineColor;
+                BackgroundColor3 = Toggle.Value and Library.AccentColor or Library.ElementColor;
+                BorderColor3 = Toggle.Value and Library.AccentColorDark or Library.InlineColor;
             });
 
-            Library.RegistryMap[ToggleInner].Properties.BackgroundColor3 = Toggle.Value and 'AccentColor' or 'MainColor';
-            Library.RegistryMap[ToggleInner].Properties.BorderColor3 = Toggle.Value and 'AccentColorDark' or 'OutlineColor';
+            Library.RegistryMap[ToggleInner].Properties.BackgroundColor3 = Toggle.Value and 'AccentColor' or 'ElementColor';
+            Library.RegistryMap[ToggleInner].Properties.BorderColor3 = Toggle.Value and 'AccentColorDark' or 'InlineColor';
 
             Library:ApplyColorTransparency(ToggleInner);
         end;
@@ -3087,8 +3129,8 @@ do
         });
 
         Library:AddToRegistry(SliderInner, {
-            BackgroundColor3 = 'MainColor';
-            BorderColor3 = 'OutlineColor';
+            BackgroundColor3 = 'ElementColor';
+            BorderColor3 = 'InlineColor';
         });
 
         local Fill = Library:Create('Frame', {
@@ -3126,7 +3168,7 @@ do
         });
 
         Library:OnHighlight(SliderOuter, SliderOuter,
-            { BorderColor3 = 'AccentColor' },
+            { BorderColor3 = 'HoverColor' },
             { BorderColor3 = 'Black' }
         );
 
@@ -3360,8 +3402,8 @@ do
         });
 
         Library:AddToRegistry(DropdownInner, {
-            BackgroundColor3 = 'MainColor';
-            BorderColor3 = 'OutlineColor';
+            BackgroundColor3 = 'ElementColor';
+            BorderColor3 = 'InlineColor';
         });
 
         Library:Create('UIGradient', {
@@ -3395,7 +3437,7 @@ do
         });
 
         Library:OnHighlight(DropdownOuter, DropdownOuter,
-            { BorderColor3 = 'AccentColor' },
+            { BorderColor3 = 'HoverColor' },
             { BorderColor3 = 'Black' }
         );
 
@@ -3439,8 +3481,8 @@ do
         });
 
         Library:AddToRegistry(ListInner, {
-            BackgroundColor3 = 'MainColor';
-            BorderColor3 = 'OutlineColor';
+            BackgroundColor3 = 'ElementColor';
+            BorderColor3 = 'InlineColor';
         });
 
         local Scrolling = Library:Create('ScrollingFrame', {
@@ -3530,8 +3572,8 @@ do
                 });
 
                 Library:AddToRegistry(Button, {
-                    BackgroundColor3 = 'MainColor';
-                    BorderColor3 = 'OutlineColor';
+                    BackgroundColor3 = 'ElementColor';
+                    BorderColor3 = 'InlineColor';
                 });
 
                 local ButtonLabel = Library:CreateLabel({
@@ -3546,8 +3588,8 @@ do
                 });
 
                 Library:OnHighlight(Button, Button,
-                    { BorderColor3 = 'AccentColor', ZIndex = 24 },
-                    { BorderColor3 = 'OutlineColor', ZIndex = 23 }
+                    { BorderColor3 = 'HoverColor', ZIndex = 24 },
+                    { BorderColor3 = 'InlineColor', ZIndex = 23 }
                 );
 
                 local Selected;
@@ -3976,7 +4018,7 @@ do
 
     local Gradient = Library:Create('UIGradient', {
         Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
+            ColorSequenceKeypoint.new(0, Library.GradientColor),
             ColorSequenceKeypoint.new(1, Library.MainColor),
         });
         Rotation = -90;
@@ -3986,7 +4028,7 @@ do
     Library:AddToRegistry(Gradient, {
         Color = function()
             return ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
+                ColorSequenceKeypoint.new(0, Library.GradientColor),
                 ColorSequenceKeypoint.new(1, Library.MainColor),
             });
         end
@@ -4141,7 +4183,7 @@ function Library:Notify(Text, Time, Position)
 
     local Gradient = Library:Create('UIGradient', {
         Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
+            ColorSequenceKeypoint.new(0, Library.GradientColor),
             ColorSequenceKeypoint.new(1, Library.MainColor),
         });
         Rotation = -90;
@@ -4151,7 +4193,7 @@ function Library:Notify(Text, Time, Position)
     Library:AddToRegistry(Gradient, {
         Color = function()
             return ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
+                ColorSequenceKeypoint.new(0, Library.GradientColor),
                 ColorSequenceKeypoint.new(1, Library.MainColor),
             });
         end
@@ -4397,15 +4439,15 @@ function Library:CreateWindow(...)
             Parent = SearchOuter;
         });
 
-        Library:AddToRegistry(SearchInner, { BackgroundColor3 = 'MainColor'; BorderColor3 = 'OutlineColor'; });
-        Library:OnHighlight(SearchOuter, SearchOuter, { BorderColor3 = 'AccentColor' }, { BorderColor3 = 'Black' });
+        Library:AddToRegistry(SearchInner, { BackgroundColor3 = 'ElementColor'; BorderColor3 = 'InlineColor'; });
+        Library:OnHighlight(SearchOuter, SearchOuter, { BorderColor3 = 'HoverColor' }, { BorderColor3 = 'Black' });
 
         local SearchBox = Library:Create('TextBox', {
             BackgroundTransparency = 1;
             Position = UDim2.new(0, 5, 0, 0);
             Size = UDim2.new(1, -8, 1, 0);
             Font = Library.Font;
-            PlaceholderColor3 = Color3.fromRGB(190, 190, 190);
+            PlaceholderColor3 = Library.PlaceholderColor;
             PlaceholderText = 'Search...';
             Text = '';
             TextColor3 = Library.FontColor;
@@ -4522,7 +4564,7 @@ function Library:CreateWindow(...)
                     ZIndex = 33;
                     Parent = ResultsScroll;
                 });
-                Library:AddToRegistry(Row, { BackgroundColor3 = 'MainColor'; BorderColor3 = 'OutlineColor'; });
+                Library:AddToRegistry(Row, { BackgroundColor3 = 'ElementColor'; BorderColor3 = 'InlineColor'; });
 
                 Library:CreateLabel({
                     Position = UDim2.new(0, 6, 0, 2);
@@ -4550,7 +4592,7 @@ function Library:CreateWindow(...)
                 Library:RemoveFromRegistry(Sub)
                 Sub.TextColor3 = Color3.fromRGB(150, 150, 150)
 
-                Library:OnHighlight(Row, Row, { BorderColor3 = 'AccentColor' }, { BorderColor3 = 'OutlineColor' });
+                Library:OnHighlight(Row, Row, { BorderColor3 = 'HoverColor' }, { BorderColor3 = 'InlineColor' });
 
                 Row.InputBegan:Connect(function(Input)
                     if IsClick(Input) then
