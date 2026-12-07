@@ -5461,27 +5461,62 @@ function RawrLyrics.Params()
     return params
 end
 
--- height of the solid floor under a point (ignores characters and invisible parts)
-function RawrLyrics.Ground(point, fallback)
-    local params = RawrLyrics.Params()
-    local ignore = params.FilterDescendantsInstances
+-- characters never count as floor; this list is rebuilt every couple of seconds, not every frame
+function RawrLyrics.IgnoreList()
+    local now = os.clock()
+    if RawrLyrics.IgnoreAt and now - RawrLyrics.IgnoreAt < 2 then return RawrLyrics.Ignore end
+    RawrLyrics.IgnoreAt = now
+    local ignore = { workspace.CurrentCamera }
     for _, player in ipairs(game:GetService("Players"):GetPlayers()) do
         if player.Character then table.insert(ignore, player.Character) end
     end
+    RawrLyrics.Ignore = ignore
+    return ignore
+end
+
+-- height of the solid floor under a point (ignores characters and invisible parts)
+function RawrLyrics.Ground(point, fallback)
+    local cache = RawrLyrics.GroundCache
+    local now = os.clock()
+    -- same spot (within a couple of studs) and recent: reuse the last answer
+    if cache and now - cache.At < 0.2 and (cache.X - point.X) ^ 2 + (cache.Z - point.Z) ^ 2 < 4 then
+        return cache.Height
+    end
+
+    local params = RawrLyrics.RayParams
+    if not params then
+        params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        RawrLyrics.RayParams = params
+    end
+    local ignore = table.clone(RawrLyrics.IgnoreList())
+    local height = fallback
     for _ = 1, 6 do
         params.FilterDescendantsInstances = ignore
         local hit = workspace:Raycast(point, Vector3.new(0, -300, 0), params)
         if not hit then break end
         if hit.Instance:IsA("Terrain") or (hit.Instance.CanCollide and hit.Instance.Transparency < 0.9) then
-            return hit.Position.Y
+            height = hit.Position.Y
+            break
         end
         table.insert(ignore, hit.Instance)
     end
-    return fallback
+    RawrLyrics.GroundCache = { At = now, X = point.X, Z = point.Z, Height = height }
+    return height
 end
 
--- in front of the player, turned at most 45 degrees to either side
+-- in front of the player, turned at most 45 degrees to either side (one answer per angle per frame)
 function RawrLyrics.Anchor(camera, angle)
+    local frame = RawrLyrics.FrameId or 0
+    local memo = RawrLyrics.AnchorMemo
+    if not memo or memo.Frame ~= frame then
+        memo = { Frame = frame }
+        RawrLyrics.AnchorMemo = memo
+    end
+    local key = angle or 0
+    local hit = memo[key]
+    if hit then return hit[1], hit[2] end
+
     local character = game:GetService("Players").LocalPlayer.Character
     local root = character and character:FindFirstChild("HumanoidRootPart")
     local origin = root and root.Position or camera.CFrame.Position
@@ -5491,7 +5526,9 @@ function RawrLyrics.Anchor(camera, angle)
     local spot = origin + look * RawrLyrics.Options.Distance
     local height = RawrLyrics.Ground(Vector3.new(spot.X, origin.Y + 4, spot.Z), origin.Y - 3)
     spot = Vector3.new(spot.X, height, spot.Z)
-    return CFrame.lookAt(spot, spot + look), origin
+    local cframe = CFrame.lookAt(spot, spot + look)
+    memo[key] = { cframe, origin }
+    return cframe, origin
 end
 
 function RawrLyrics.NextAngle()
@@ -5499,13 +5536,23 @@ function RawrLyrics.NextAngle()
     return ({ 0, -30, 30, -45, 45 })[RawrLyrics.Turn]
 end
 
+function RawrLyrics.NewPart()
+    local part = Instance.new("Part")
+    part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+    part.CastShadow = false
+    part.Transparency = 1
+    return part
+end
+
+function RawrLyrics.Prewarm()
+    if RawrLyrics.Options.Look ~= "Bricks" then return end
+    local pool = RawrLyrics.Pool
+    if #pool >= 500 then return end
+    for _ = 1, 25 do table.insert(pool, RawrLyrics.NewPart()) end
+end
+
 function RawrLyrics.Take()
-    local part = table.remove(RawrLyrics.Pool)
-    if not part then
-        part = Instance.new("Part")
-        part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
-        part.CastShadow = false
-    end
+    local part = table.remove(RawrLyrics.Pool) or RawrLyrics.NewPart()
     part.Material = Enum.Material[RawrLyrics.Options.Material]
     part.Transparency = 1
     return part
@@ -5657,16 +5704,17 @@ function RawrLyrics.BuildBricks(rows, camera)
             end
             if word.Bitmap then
                 local u = options.Size / 14
-                local function BitBrick(px, r, length, time)
+                local function BitBrick(px, r, length, time, span)
                     local part = RawrLyrics.Take()
                     local target
+                    local mid = r + (span - 1) / 2
                     if flat then
-                        part.Size = Vector3.new(u * length * 0.96, unit * options.Depth, u * 1.5 * 0.96)
+                        part.Size = Vector3.new(u * length * 0.96, unit * options.Depth, u * 1.5 * span - u * 0.06)
                         target = CFrame.new(px, unit * options.Depth / 2,
-                            (r - 8.5) * u * 1.5 + (rowIndex - #prepared) * unit * 10)
+                            (mid - 8.5) * u * 1.5 + (rowIndex - #prepared) * unit * 10)
                     else
-                        part.Size = Vector3.new(u * length * 0.96, u * 0.96, unit * options.Depth * 1.5)
-                        target = CFrame.new(px, 2.5 * unit + (8.5 - r) * u + 1.5 * u + (#prepared - rowIndex) * 7 * unit, 0)
+                        part.Size = Vector3.new(u * length * 0.96, u * span - u * 0.04, unit * options.Depth * 1.5)
+                        target = CFrame.new(px, 2.5 * unit + (8.5 - mid) * u + 1.5 * u + (#prepared - rowIndex) * 7 * unit, 0)
                         if orbit then
                             local theta = px / radius
                             target = CFrame.new(radius * math.sin(theta), target.Y, radius * (1 - math.cos(theta)))
@@ -5683,19 +5731,36 @@ function RawrLyrics.BuildBricks(rows, camera)
                     })
                 end
                 for _, glyph in ipairs(word.Bitmap) do
+                    local cols, rows = glyph.Cols, glyph.Rows
+                    local used = {}
                     for r = 1, 16 do
-                        local bits, column = glyph.Rows[r], 0
-                        while column < glyph.Cols do
-                            if bit32.btest(bits, bit32.lshift(1, glyph.Cols - 1 - column)) then
+                        local bits = rows[r]
+                        for column = 0, cols - 1 do
+                            if not (used[r] and used[r][column]) and bit32.btest(bits, bit32.lshift(1, cols - 1 - column)) then
+                                -- widest run on this row, then as many rows below with the same run
                                 local length = 1
-                                while column + length < glyph.Cols
-                                    and bit32.btest(bits, bit32.lshift(1, glyph.Cols - 1 - column - length)) do
+                                while column + length < cols and not (used[r] and used[r][column + length])
+                                    and bit32.btest(bits, bit32.lshift(1, cols - 1 - column - length)) do
                                     length += 1
                                 end
-                                BitBrick(x + (column + length / 2) * u, r, length, word.Time + (16 - r) * 12 + count)
-                                column += length
-                            else
-                                column += 1
+                                local height = 1
+                                while r + height <= 16 do
+                                    local below, ok = rows[r + height], true
+                                    for k = 0, length - 1 do
+                                        if used[r + height] and used[r + height][column + k]
+                                            or not bit32.btest(below, bit32.lshift(1, cols - 1 - column - k)) then
+                                            ok = false
+                                            break
+                                        end
+                                    end
+                                    if not ok then break end
+                                    height += 1
+                                end
+                                for rr = r, r + height - 1 do
+                                    used[rr] = used[rr] or {}
+                                    for k = 0, length - 1 do used[rr][column + k] = true end
+                                end
+                                BitBrick(x + (column + length / 2) * u, r, length, word.Time + (16 - r) * 12 + count, height)
                             end
                         end
                     end
@@ -5914,18 +5979,46 @@ function RawrLyrics.Animate(group, camera, ms)
     group.Height = group.Height and group.Height + (anchor.Y - group.Height) * 0.2 or anchor.Y
     anchor += Vector3.new(0, group.Height - anchor.Y, 0)
     local pull = leaving * leaving
+    local options = RawrLyrics.Options
+    local now = os.clock()
 
-    local parts, frames = {}, {}
+    -- colours do not depend on the brick, so ask once per frame instead of once per brick
+    local plain, strong = RawrLyrics.ColorFor(false), RawrLyrics.ColorFor(true)
+    local recolored = group.LastPlain ~= plain or group.LastStrong ~= strong
+    group.LastPlain, group.LastStrong = plain, strong
+
+    -- nothing to recompute: every brick has arrived, nothing idles or glows and the anchor has not moved
+    local still = pull == 0 and options.Idle == "None" and options.Layout ~= "Orbit"
+    local last = group.LastAnchor
+    local moved = not last or (last.Position - anchor.Position).Magnitude > 0.005
+        or last.LookVector:Dot(anchor.LookVector) < 0.999999
+    if still and group.Settled and not moved and not recolored and not group.Retired then
+        return true
+    end
+    group.LastAnchor = anchor
+
+    local ring, pivot
+    if options.Layout == "Orbit" then
+        ring = true
+        pivot = anchor * CFrame.new(0, 0, options.Distance)
+            * CFrame.Angles(0, math.sin(now * 0.5) * 0.06, 0) * CFrame.new(0, 0, -options.Distance)
+    end
+
+    local parts, frames = group.Parts, group.Frames
+    if not parts then parts, frames = {}, {}; group.Parts, group.Frames = parts, frames end
+    local count, allIn = 0, true
+
     for _, brick in ipairs(group.Items) do
         local t = group.Retired and (brick.T or 0) or math.clamp((ms - brick.Time + 120) / 220, 0, 1)
         brick.T = t
+        if t < 1 then allIn = false end
         local alpha = t <= 0 and 1 or leaving
         if brick.Alpha ~= alpha then
             brick.Alpha = alpha
             brick.Part.Transparency = alpha
             if brick.Label then brick.Label.TextTransparency = alpha end
         end
-        local color = RawrLyrics.ColorFor(brick.Emphasis)
+        local color = brick.Emphasis and strong or plain
         if brick.Color ~= color and not (brick.Pop and brick.Glow) then
             brick.Color = color
             brick.Part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
@@ -5935,20 +6028,21 @@ function RawrLyrics.Animate(group, camera, ms)
                 brick.Label.TextStrokeColor3 = light > 0.55 and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
             end
         end
-        local frame = anchor * brick.Target + RawrLyrics.Entrance(brick, t, origin, (anchor * brick.Target).Position)
+
+        local frame = (ring and pivot or anchor) * brick.Target
+        if t < 1 or options.Idle ~= "None" then
+            frame += RawrLyrics.Entrance(brick, t, origin, (anchor * brick.Target).Position)
+        end
         if brick.Pop then
-            -- gentle sway of the ring, and the word being sung steps toward you and glows
-            local sway = math.sin(os.clock() * 0.5) * 0.06
-            frame = anchor * CFrame.new(0, 0, RawrLyrics.Options.Distance) * CFrame.Angles(0, sway, 0)
-                * CFrame.new(0, 0, -RawrLyrics.Options.Distance) * brick.Target
-                + RawrLyrics.Entrance(brick, t, origin, (anchor * brick.Target).Position)
+            -- the word being sung steps toward you and glows
             local glow = group.Retired and 0 or math.clamp(1 - (ms - brick.WordTime) / 700, 0, 1)
             if ms < brick.WordTime then glow = 0 end
             if glow > 0 or brick.Glow then
-                frame *= CFrame.new(0, 0, glow * glow * RawrLyrics.Options.Size * 0.9)
-                local color = RawrLyrics.ColorFor(brick.Emphasis):Lerp(Color3.new(1, 1, 1), glow * 0.7)
+                allIn = false
+                frame *= CFrame.new(0, 0, glow * glow * options.Size * 0.9)
+                local lit = (brick.Emphasis and strong or plain):Lerp(Color3.new(1, 1, 1), glow * 0.7)
                 if not brick.Label then
-                    brick.Part.Color = Color3.new(color.R * brick.Shade, color.G * brick.Shade, color.B * brick.Shade)
+                    brick.Part.Color = Color3.new(lit.R * brick.Shade, lit.G * brick.Shade, lit.B * brick.Shade)
                     brick.Color = nil
                 end
                 brick.Glow = glow > 0
@@ -5957,10 +6051,13 @@ function RawrLyrics.Animate(group, camera, ms)
         if pull > 0 then
             frame += (origin - frame.Position) * pull
         end
-        table.insert(parts, brick.Part)
-        table.insert(frames, frame)
+        count += 1
+        parts[count] = brick.Part
+        frames[count] = frame
     end
-    if #parts > 0 then workspace:BulkMoveTo(parts, frames, Enum.BulkMoveMode.FireCFrameChanged) end
+    group.Settled = allIn and not group.Retired
+    for index = #parts, count + 1, -1 do parts[index], frames[index] = nil, nil end
+    if count > 0 then workspace:BulkMoveTo(parts, frames, Enum.BulkMoveMode.FireCFrameChanged) end
     return true
 end
 
@@ -6017,6 +6114,8 @@ end
 function RawrLyrics.Update(dt)
     local camera, ctx = workspace.CurrentCamera, RawrLyrics.Ctx
     if not camera then return end
+    RawrLyrics.FrameId = (RawrLyrics.FrameId or 0) + 1
+    RawrLyrics.Prewarm()
     local track = ctx.Track()
     local id = track and track.TrackId or ""
     if id ~= RawrLyrics.Track then
