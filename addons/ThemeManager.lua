@@ -1,7 +1,6 @@
 local httpService = game:GetService('HttpService')
 local ThemeManager = {} do
 	ThemeManager.Folder = 'LinoriaLibSettings'
-	-- if not isfolder(ThemeManager.Folder) then makefolder(ThemeManager.Folder) end
 
 	ThemeManager.Library = nil
 	ThemeManager.BuiltInThemes = {
@@ -15,9 +14,47 @@ local ThemeManager = {} do
 		['Quartz'] 			= { 8, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"232330","AccentColor":"426e87","BackgroundColor":"1d1b26","OutlineColor":"27232f"}') },
 	}
 
-	local ColorFields = { "FontColor", "MainColor", "AccentColor", "BackgroundColor", "OutlineColor" }
-	-- these pickers get a transparency bar and drive Library.ColorTransparency
-	local TransparencyFields = { "BackgroundColor", "MainColor", "AccentColor" }
+	-- Every colour slot of the UI, in the order they are listed. Alpha = the slot also has a transparency bar.
+	-- Id is the Options index, Lib the field on the library that the slot drives.
+	local Slots = {
+		{ Id = 'OutlineColor',     Name = 'Outline' },
+		{ Id = 'BlackColor',       Name = 'Border',          Lib = 'Black' },
+		{ Id = 'BackgroundColor',  Name = 'Page background', Alpha = true },
+		{ Id = 'MainColor',        Name = 'Background',      Alpha = true },
+		{ Id = 'TextStrokeColor',  Name = 'Text stroke',     Alpha = true },
+		{ Id = 'PlaceholderColor', Name = 'Placeholder text' },
+		{ Id = 'FontColor',        Name = 'Text',            Alpha = true },
+		{ Id = 'InlineColor',      Name = 'Inline' },
+		{ Id = 'HoverColor',       Name = 'Hovered element' },
+		{ Id = 'GradientColor',    Name = 'Gradient' },
+		{ Id = 'ElementColor',     Name = 'Element',         Alpha = true },
+		{ Id = 'AccentColor',      Name = 'Accent',          Alpha = true },
+	}
+
+	-- indexes the save manager should not store in configs (themes own them)
+	ThemeManager.IgnoreIndexes = {
+		'ThemeManager_ThemeList', 'ThemeManager_CustomThemeList', 'ThemeManager_CustomThemeName',
+		'ThemeManager_AlphaPreset', 'ThemeManager_BgImage', 'ThemeManager_BgImageAlpha', 'ThemeManager_BgImageTint',
+	}
+	for _, slot in ipairs(Slots) do table.insert(ThemeManager.IgnoreIndexes, slot.Id) end
+
+	-- colours a theme does not define are derived from the ones it does, so old themes keep their look
+	local function Derive(lib, colors, id)
+		if id == 'InlineColor' then return colors.OutlineColor end
+		if id == 'ElementColor' then return colors.MainColor end
+		if id == 'HoverColor' then return colors.AccentColor end
+		if id == 'GradientColor' then return lib:GetDarkerColor(colors.MainColor) end
+		if id == 'TextStrokeColor' or id == 'BlackColor' then return Color3.new(0, 0, 0) end
+		if id == 'PlaceholderColor' then return Color3.fromRGB(190, 190, 190) end
+	end
+
+	local Presets = {
+		['Custom']     = nil,
+		['Solid']      = { BackgroundColor = 0,    MainColor = 0,    ElementColor = 0,    TextStrokeColor = 0, FontColor = 0, AccentColor = 0 },
+		['Soft glass'] = { BackgroundColor = 0.15, MainColor = 0.15, ElementColor = 0.1,  TextStrokeColor = 0, FontColor = 0, AccentColor = 0 },
+		['Glass']      = { BackgroundColor = 0.35, MainColor = 0.35, ElementColor = 0.25, TextStrokeColor = 0.2, FontColor = 0, AccentColor = 0 },
+		['Ghost']      = { BackgroundColor = 0.6,  MainColor = 0.6,  ElementColor = 0.5,  TextStrokeColor = 0.3, FontColor = 0, AccentColor = 0.1 },
+	}
 
 	function ThemeManager:ApplyTheme(theme)
 		local customThemeData = self:GetCustomTheme(theme)
@@ -25,60 +62,64 @@ local ThemeManager = {} do
 
 		if not data then return end
 
-		-- custom themes are plain dictionaries, built-in themes are { index, dictionary }
-		for _, idx in next, ColorFields do
-			local col = data[idx]
+		-- pass 1: colours stored in the theme, pass 2: derive the rest from them
+		local colors = {}
+		for _, slot in next, Slots do
+			if type(data[slot.Id]) == 'string' then
+				colors[slot.Id] = Color3.fromHex(data[slot.Id])
+			end
+		end
+		for _, slot in next, Slots do
+			if not colors[slot.Id] then
+				colors[slot.Id] = Derive(self.Library, colors, slot.Id) or (Options[slot.Id] and Options[slot.Id].Value) or Color3.new(1, 1, 1)
+			end
+		end
 
-			if type(col) == 'string' then
-				local color = Color3.fromHex(col)
-				self.Library[idx] = color
-
-				if Options[idx] then
-					-- custom themes can carry a saved transparency, otherwise keep the current one
-					local t = tonumber(data[idx .. 'Transparency'])
-					if t == nil then t = Options[idx].Transparency end
-
-					Options[idx]:SetValueRGB(color, t)
+		self.Applying = true
+		for _, slot in next, Slots do
+			if Options[slot.Id] then
+				local t = nil
+				if slot.Alpha then
+					t = tonumber(data[slot.Id .. 'Transparency'])
+					if t == nil then t = Options[slot.Id].Transparency end
 				end
+				Options[slot.Id]:SetValueRGB(colors[slot.Id], t)
 			end
 		end
 
 		-- background picture stored with custom themes
 		if Options.ThemeManager_BgImage and type(data.BackgroundImage) == 'string' then
-			self.Applying = true
 			Options.ThemeManager_BgImage:SetValue(data.BackgroundImage)
-			if tonumber(data.BackgroundImageTransparency) then
-				Options.ThemeManager_BgImageAlpha:SetValue(tonumber(data.BackgroundImageTransparency))
-			end
-			self.Applying = false
 		end
+		if Options.ThemeManager_BgImageAlpha and tonumber(data.BackgroundImageTransparency) then
+			Options.ThemeManager_BgImageAlpha:SetValue(tonumber(data.BackgroundImageTransparency))
+		end
+		self.Applying = false
 
 		self:ThemeUpdate()
 		self:UpdateBackgroundImage()
+	end
+
+	function ThemeManager:ThemeUpdate()
+		-- This allows us to force apply themes without loading the themes tab :)
+		for _, slot in next, Slots do
+			local option = Options and Options[slot.Id]
+			if option then
+				self.Library[slot.Lib or slot.Id] = option.Value
+				if slot.Alpha then
+					self.Library.ColorTransparency[slot.Id] = option.Transparency or 0
+				end
+			end
+		end
+
+		self.Library.AccentColorDark = self.Library:GetDarkerColor(self.Library.AccentColor)
+		self.Library:UpdateColorsUsingRegistry()
 	end
 
 	function ThemeManager:UpdateBackgroundImage()
 		if not (Options and Options.ThemeManager_BgImage and self.Library.SetBackgroundImage) then return end
 		local tint = Options.ThemeManager_BgImageTint and Options.ThemeManager_BgImageTint.Value or Color3.new(1, 1, 1)
 		self.Library:SetBackgroundImage(Options.ThemeManager_BgImage.Value, Options.ThemeManager_BgImageAlpha.Value, tint)
-	end
-
-	function ThemeManager:ThemeUpdate()
-		-- This allows us to force apply themes without loading the themes tab :)
-		for i, field in next, ColorFields do
-			if Options and Options[field] then
-				self.Library[field] = Options[field].Value
-			end
-		end
-
-		for i, field in next, TransparencyFields do
-			if Options and Options[field] then
-				self.Library.ColorTransparency[field] = Options[field].Transparency or 0
-			end
-		end
-
-		self.Library.AccentColorDark = self.Library:GetDarkerColor(self.Library.AccentColor);
-		self.Library:UpdateColorsUsingRegistry()
 	end
 
 	function ThemeManager:LoadDefault()
@@ -108,13 +149,38 @@ local ThemeManager = {} do
 		writefile(self.Folder .. '/themes/default.txt', theme)
 	end
 
-	function ThemeManager:CreateThemeManager(groupbox)
-		-- Transparency = 0 gives these pickers a transparency bar (left = clear, right = solid)
-		groupbox:AddLabel('Background color'):AddColorPicker('BackgroundColor', { Default = self.Library.BackgroundColor, Transparency = 0 });
-		groupbox:AddLabel('Main color')	:AddColorPicker('MainColor', { Default = self.Library.MainColor, Transparency = 0 });
-		groupbox:AddLabel('Accent color'):AddColorPicker('AccentColor', { Default = self.Library.AccentColor, Transparency = 0 });
-		groupbox:AddLabel('Outline color'):AddColorPicker('OutlineColor', { Default = self.Library.OutlineColor });
-		groupbox:AddLabel('Font color')	:AddColorPicker('FontColor', { Default = self.Library.FontColor });
+	-- groupbox holds the theme list and saving, custom (optional) holds the colour slots
+	function ThemeManager:CreateThemeManager(groupbox, custom)
+		custom = custom or groupbox
+
+		-- every slot: a label with a picker on the right, and a transparency bar where it makes sense
+		for _, slot in ipairs(Slots) do
+			local picker = custom:AddLabel(slot.Name):AddColorPicker(slot.Id, {
+				Default = self.Library[slot.Lib or slot.Id] or Color3.new(1, 1, 1),
+				Transparency = slot.Alpha and 0 or nil,
+				Title = slot.Name,
+			})
+		end
+
+		custom:AddDivider()
+		custom:AddDropdown('ThemeManager_AlphaPreset', {
+			Text = 'Transparency preset',
+			Values = { 'Custom', 'Solid', 'Soft glass', 'Glass', 'Ghost' },
+			Default = 1,
+			Tooltip = 'Sets the transparency of the backgrounds, elements, text and accent in one go',
+		})
+
+		custom:AddDivider()
+		custom:AddInput('ThemeManager_BgImage', {
+			Text = 'Background image',
+			Default = '',
+			Placeholder = 'asset id, link or file',
+			Tooltip = 'Shows behind the menu. Make Page background / Background transparent to see it',
+		})
+		custom:AddSlider('ThemeManager_BgImageAlpha', {
+			Text = 'image transparency', Default = 0.5, Min = 0, Max = 1, Rounding = 2, Compact = true,
+		})
+		custom:AddLabel('Image tint'):AddColorPicker('ThemeManager_BgImageTint', { Default = Color3.new(1, 1, 1), Title = 'Image tint' })
 
 		local ThemesArray = {}
 		for Name, Theme in next, self.BuiltInThemes do
@@ -123,17 +189,71 @@ local ThemeManager = {} do
 
 		table.sort(ThemesArray, function(a, b) return self.BuiltInThemes[a][1] < self.BuiltInThemes[b][1] end)
 
+		groupbox:AddDropdown('ThemeManager_ThemeList', { Text = 'Theme list', Values = ThemesArray, Default = 1 })
+
+		groupbox:AddButton('Set as default', function()
+			self:SaveDefault(Options.ThemeManager_ThemeList.Value)
+			self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_ThemeList.Value))
+		end)
+
+		Options.ThemeManager_ThemeList:OnChanged(function()
+			self:ApplyTheme(Options.ThemeManager_ThemeList.Value)
+		end)
+
 		groupbox:AddDivider()
-		groupbox:AddInput('ThemeManager_BgImage', {
-			Text = 'Background image',
-			Default = '',
-			Placeholder = 'asset id, link or file',
-			Tooltip = 'Shows behind the menu. Lower Background / Main color transparency to see it',
-		})
-		groupbox:AddSlider('ThemeManager_BgImageAlpha', {
-			Text = 'image transparency', Default = 0.5, Min = 0, Max = 1, Rounding = 2, Compact = true,
-		})
-		groupbox:AddLabel('Image tint'):AddColorPicker('ThemeManager_BgImageTint', { Default = Color3.new(1, 1, 1), Title = 'Image tint' })
+		groupbox:AddInput('ThemeManager_CustomThemeName', { Text = 'Custom theme name' })
+		groupbox:AddDropdown('ThemeManager_CustomThemeList', { Text = 'Custom themes', Values = self:ReloadCustomThemes(), AllowNull = true, Default = 1 })
+		groupbox:AddDivider()
+
+		-- save / load share a row, refresh / default share a row
+		groupbox:AddButton('Save theme', function()
+			self:SaveCustomTheme(Options.ThemeManager_CustomThemeName.Value)
+
+			Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
+			Options.ThemeManager_CustomThemeList:SetValue(nil)
+		end):AddButton('Load theme', function()
+			self:ApplyTheme(Options.ThemeManager_CustomThemeList.Value)
+		end)
+
+		groupbox:AddButton('Refresh list', function()
+			Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
+			Options.ThemeManager_CustomThemeList:SetValue(nil)
+		end):AddButton('Set as default', function()
+			if Options.ThemeManager_CustomThemeList.Value ~= nil and Options.ThemeManager_CustomThemeList.Value ~= '' then
+				self:SaveDefault(Options.ThemeManager_CustomThemeList.Value)
+				self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_CustomThemeList.Value))
+			end
+		end)
+
+		groupbox:AddButton('Reset colours to theme', function()
+			local list = Options.ThemeManager_CustomThemeList.Value
+			if list ~= nil and list ~= '' and self:GetCustomTheme(list) then
+				self:ApplyTheme(list)
+			else
+				self:ApplyTheme(Options.ThemeManager_ThemeList.Value)
+			end
+		end)
+
+		local function UpdateTheme()
+			if self.Applying then return end
+			self:ThemeUpdate()
+		end
+
+		for _, slot in ipairs(Slots) do
+			Options[slot.Id]:OnChanged(UpdateTheme)
+		end
+
+		Options.ThemeManager_AlphaPreset:OnChanged(function()
+			local preset = Presets[Options.ThemeManager_AlphaPreset.Value]
+			if not preset then return end
+
+			self.Applying = true
+			for id, t in next, preset do
+				Options[id]:SetValueRGB(Options[id].Value, t)
+			end
+			self.Applying = false
+			self:ThemeUpdate()
+		end)
 
 		local pending = 0
 		local function UpdateImage()
@@ -161,58 +281,18 @@ local ThemeManager = {} do
 			end)
 		end
 
-		groupbox:AddDivider()
-		groupbox:AddDropdown('ThemeManager_ThemeList', { Text = 'Theme list', Values = ThemesArray, Default = 1 })
-
-		groupbox:AddButton('Set as default', function()
-			self:SaveDefault(Options.ThemeManager_ThemeList.Value)
-			self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_ThemeList.Value))
-		end)
-
-		Options.ThemeManager_ThemeList:OnChanged(function()
-			self:ApplyTheme(Options.ThemeManager_ThemeList.Value)
-		end)
-
-		groupbox:AddDivider()
-		groupbox:AddInput('ThemeManager_CustomThemeName', { Text = 'Custom theme name' })
-		groupbox:AddDropdown('ThemeManager_CustomThemeList', { Text = 'Custom themes', Values = self:ReloadCustomThemes(), AllowNull = true, Default = 1 })
-		groupbox:AddDivider()
-
-		groupbox:AddButton('Save theme', function()
-			self:SaveCustomTheme(Options.ThemeManager_CustomThemeName.Value)
-
-			Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
-			Options.ThemeManager_CustomThemeList:SetValue(nil)
-		end):AddButton('Load theme', function()
-			self:ApplyTheme(Options.ThemeManager_CustomThemeList.Value)
-		end)
-
-		groupbox:AddButton('Refresh list', function()
-			Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
-			Options.ThemeManager_CustomThemeList:SetValue(nil)
-		end)
-
-		groupbox:AddButton('Set as default', function()
-			if Options.ThemeManager_CustomThemeList.Value ~= nil and Options.ThemeManager_CustomThemeList.Value ~= '' then
-				self:SaveDefault(Options.ThemeManager_CustomThemeList.Value)
-				self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_CustomThemeList.Value))
-			end
-		end)
-
-		ThemeManager:LoadDefault()
-
-		local function UpdateTheme()
-			self:ThemeUpdate()
-		end
-
-		Options.BackgroundColor:OnChanged(UpdateTheme)
-		Options.MainColor:OnChanged(UpdateTheme)
-		Options.AccentColor:OnChanged(UpdateTheme)
-		Options.OutlineColor:OnChanged(UpdateTheme)
-		Options.FontColor:OnChanged(UpdateTheme)
 		Options.ThemeManager_BgImage:OnChanged(UpdateImage)
 		Options.ThemeManager_BgImageAlpha:OnChanged(UpdateImage)
 		Options.ThemeManager_BgImageTint:OnChanged(UpdateImage)
+
+		ThemeManager:LoadDefault()
+
+		-- configs should not overwrite what the theme owns
+		pcall(function()
+			if self.Library.SaveManager and self.Library.SaveManager.SetIgnoreIndexes then
+				self.Library.SaveManager:SetIgnoreIndexes(self.IgnoreIndexes)
+			end
+		end)
 	end
 
 	function ThemeManager:GetCustomTheme(file)
@@ -242,13 +322,11 @@ local ThemeManager = {} do
 
 		local theme = {}
 
-		for _, field in next, ColorFields do
-			theme[field] = Options[field].Value:ToHex()
-		end
-
-		-- also keep the transparency of the pickers that have one
-		for _, field in next, TransparencyFields do
-			theme[field .. 'Transparency'] = Options[field].Transparency or 0
+		for _, slot in next, Slots do
+			theme[slot.Id] = Options[slot.Id].Value:ToHex()
+			if slot.Alpha then
+				theme[slot.Id .. 'Transparency'] = Options[slot.Id].Transparency or 0
+			end
 		end
 
 		theme.BackgroundImage = Options.ThemeManager_BgImage.Value
@@ -325,9 +403,10 @@ local ThemeManager = {} do
 		self:CreateThemeManager(groupbox)
 	end
 
-	function ThemeManager:ApplyToGroupbox(groupbox)
+	-- everything goes in the groupbox you pass (a second one is optional for the colour slots)
+	function ThemeManager:ApplyToGroupbox(groupbox, custom)
 		assert(self.Library, 'Must set ThemeManager.Library first!')
-		self:CreateThemeManager(groupbox)
+		self:CreateThemeManager(groupbox, custom)
 	end
 
 	ThemeManager:BuildFolderTree()
