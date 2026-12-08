@@ -14,19 +14,20 @@ local ThemeManager = {} do
 		['Quartz'] 			= { 8, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"232330","AccentColor":"426e87","BackgroundColor":"1d1b26","OutlineColor":"27232f"}') },
 	}
 
-	-- Every colour slot of the UI, in the order they are listed. Alpha = the slot also has a transparency bar.
-	-- Id is the Options index, Lib the field on the library that the slot drives.
 	local Slots = {
 		{ Id = 'OutlineColor',     Name = 'Outline' },
 		{ Id = 'BlackColor',       Name = 'Border',          Lib = 'Black' },
+		{ Id = 'WindowColor',      Name = 'Window',          Alpha = true },
 		{ Id = 'BackgroundColor',  Name = 'Page background', Alpha = true },
+		{ Id = 'PanelColor',       Name = 'Tab panel',       Alpha = true },
+		{ Id = 'GroupboxColor',    Name = 'Groupbox',        Alpha = true },
 		{ Id = 'MainColor',        Name = 'Background',      Alpha = true },
 		{ Id = 'TextStrokeColor',  Name = 'Text stroke',     Alpha = true },
 		{ Id = 'PlaceholderColor', Name = 'Placeholder text' },
 		{ Id = 'FontColor',        Name = 'Text',            Alpha = true },
 		{ Id = 'InlineColor',      Name = 'Inline' },
 		{ Id = 'HoverColor',       Name = 'Hovered element' },
-		{ Id = 'GradientColor',    Name = 'Gradient' },
+		{ Id = 'GradientColor',    Name = 'Gradient',        Alpha = true },
 		{ Id = 'ElementColor',     Name = 'Element',         Alpha = true },
 		{ Id = 'AccentColor',      Name = 'Accent',          Alpha = true },
 	}
@@ -41,6 +42,8 @@ local ThemeManager = {} do
 	-- colours a theme does not define are derived from the ones it does, so old themes keep their look
 	local function Derive(lib, colors, id)
 		if id == 'InlineColor' then return colors.OutlineColor end
+		if id == 'WindowColor' or id == 'PanelColor' then return colors.MainColor end
+		if id == 'GroupboxColor' then return colors.BackgroundColor end
 		if id == 'ElementColor' then return colors.MainColor end
 		if id == 'HoverColor' then return colors.AccentColor end
 		if id == 'GradientColor' then return lib:GetDarkerColor(colors.MainColor) end
@@ -48,12 +51,14 @@ local ThemeManager = {} do
 		if id == 'PlaceholderColor' then return Color3.fromRGB(190, 190, 190) end
 	end
 
+	-- every layer of the window has its own transparency, so stacked layers do not add up to a solid wall
 	local Presets = {
 		['Custom']     = nil,
-		['Solid']      = { BackgroundColor = 0,    MainColor = 0,    ElementColor = 0,    TextStrokeColor = 0, FontColor = 0, AccentColor = 0 },
-		['Soft glass'] = { BackgroundColor = 0.15, MainColor = 0.15, ElementColor = 0.1,  TextStrokeColor = 0, FontColor = 0, AccentColor = 0 },
-		['Glass']      = { BackgroundColor = 0.35, MainColor = 0.35, ElementColor = 0.25, TextStrokeColor = 0.2, FontColor = 0, AccentColor = 0 },
-		['Ghost']      = { BackgroundColor = 0.6,  MainColor = 0.6,  ElementColor = 0.5,  TextStrokeColor = 0.3, FontColor = 0, AccentColor = 0.1 },
+		['Solid']      = { WindowColor = 0, BackgroundColor = 0, PanelColor = 0, GroupboxColor = 0, MainColor = 0, ElementColor = 0, GradientColor = 0, TextStrokeColor = 0, FontColor = 0, AccentColor = 0 },
+		['Soft glass'] = { WindowColor = 0.1, BackgroundColor = 0.15, PanelColor = 0.15, GroupboxColor = 0.15, MainColor = 0.1, ElementColor = 0.1, GradientColor = 0, TextStrokeColor = 0, FontColor = 0, AccentColor = 0 },
+		['Glass']      = { WindowColor = 0.3, BackgroundColor = 0.35, PanelColor = 0.4, GroupboxColor = 0.4, MainColor = 0.3, ElementColor = 0.3, GradientColor = 0.2, TextStrokeColor = 0.2, FontColor = 0, AccentColor = 0 },
+		['Ghost']      = { WindowColor = 0.6, BackgroundColor = 0.7, PanelColor = 0.8, GroupboxColor = 0.7, MainColor = 0.6, ElementColor = 0.55, GradientColor = 0.5, TextStrokeColor = 0.3, FontColor = 0, AccentColor = 0.1 },
+		['Picture']    = { WindowColor = 0.85, BackgroundColor = 0.9, PanelColor = 0.92, GroupboxColor = 0.85, MainColor = 0.6, ElementColor = 0.6, GradientColor = 0.5, TextStrokeColor = 0, FontColor = 0, AccentColor = 0 },
 	}
 
 	function ThemeManager:ApplyTheme(theme)
@@ -165,7 +170,7 @@ local ThemeManager = {} do
 		custom:AddDivider()
 		custom:AddDropdown('ThemeManager_AlphaPreset', {
 			Text = 'Transparency preset',
-			Values = { 'Custom', 'Solid', 'Soft glass', 'Glass', 'Ghost' },
+			Values = { 'Custom', 'Solid', 'Soft glass', 'Glass', 'Ghost', 'Picture' },
 			Default = 1,
 			Tooltip = 'Sets the transparency of the backgrounds, elements, text and accent in one go',
 		})
@@ -264,16 +269,16 @@ local ThemeManager = {} do
 			task.delay(0.6, function()
 				if mine ~= pending then return end
 
-				-- the picture sits behind the menu, so make the backgrounds see-through the first time
+				-- the picture sits behind the menu: let every layer that is still solid show it through
 				if Options.ThemeManager_BgImage.Value ~= '' then
-					for _, field in next, { 'BackgroundColor', 'MainColor' } do
-						local picker = Options[field]
-						if picker and (picker.Transparency or 0) == 0 then
-							self.Applying = true
-							picker:SetValueRGB(picker.Value, 0.5)
-							self.Applying = false
+					self.Applying = true
+					for id, t in next, Presets['Picture'] do
+						local picker = Options[id]
+						if picker and (picker.Transparency or 0) == 0 and t > 0 then
+							picker:SetValueRGB(picker.Value, t)
 						end
 					end
+					self.Applying = false
 					self:ThemeUpdate()
 				end
 
