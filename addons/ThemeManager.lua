@@ -32,14 +32,12 @@ local ThemeManager = {} do
 		{ Id = 'AccentColor',      Name = 'Accent',          Alpha = true },
 	}
 
-	-- indexes the save manager should not store in configs (themes own them)
 	ThemeManager.IgnoreIndexes = {
 		'ThemeManager_ThemeList', 'ThemeManager_CustomThemeList', 'ThemeManager_CustomThemeName',
-		'ThemeManager_AlphaPreset', 'ThemeManager_BgImage', 'ThemeManager_BgImageAlpha', 'ThemeManager_BgImageTint',
+		'ThemeManager_AlphaPreset', 'ThemeManager_BgImage', 'ThemeManager_BgImageAlpha',
 	}
 	for _, slot in ipairs(Slots) do table.insert(ThemeManager.IgnoreIndexes, slot.Id) end
 
-	-- colours a theme does not define are derived from the ones it does, so old themes keep their look
 	local function Derive(lib, colors, id)
 		if id == 'InlineColor' then return colors.OutlineColor end
 		if id == 'WindowColor' or id == 'PanelColor' then return colors.MainColor end
@@ -51,7 +49,6 @@ local ThemeManager = {} do
 		if id == 'PlaceholderColor' then return Color3.fromRGB(190, 190, 190) end
 	end
 
-	-- every layer of the window has its own transparency, so stacked layers do not add up to a solid wall
 	local Presets = {
 		['Custom']     = nil,
 		['Solid']      = { WindowColor = 0, BackgroundColor = 0, PanelColor = 0, GroupboxColor = 0, MainColor = 0, ElementColor = 0, GradientColor = 0, TextStrokeColor = 0, FontColor = 0, AccentColor = 0 },
@@ -67,7 +64,6 @@ local ThemeManager = {} do
 
 		if not data then return end
 
-		-- pass 1: colours stored in the theme, pass 2: derive the rest from them
 		local colors = {}
 		for _, slot in next, Slots do
 			if type(data[slot.Id]) == 'string' then
@@ -92,7 +88,6 @@ local ThemeManager = {} do
 			end
 		end
 
-		-- background picture stored with custom themes
 		if Options.ThemeManager_BgImage and type(data.BackgroundImage) == 'string' then
 			Options.ThemeManager_BgImage:SetValue(data.BackgroundImage)
 		end
@@ -106,7 +101,7 @@ local ThemeManager = {} do
 	end
 
 	function ThemeManager:ThemeUpdate()
-		-- This allows us to force apply themes without loading the themes tab :)
+
 		for _, slot in next, Slots do
 			local option = Options and Options[slot.Id]
 			if option then
@@ -123,8 +118,7 @@ local ThemeManager = {} do
 
 	function ThemeManager:UpdateBackgroundImage()
 		if not (Options and Options.ThemeManager_BgImage and self.Library.SetBackgroundImage) then return end
-		local tint = Options.ThemeManager_BgImageTint and Options.ThemeManager_BgImageTint.Value or Color3.new(1, 1, 1)
-		self.Library:SetBackgroundImage(Options.ThemeManager_BgImage.Value, Options.ThemeManager_BgImageAlpha.Value, tint)
+		self.Library:SetBackgroundImage(Options.ThemeManager_BgImage.Value, Options.ThemeManager_BgImageAlpha.Value)
 	end
 
 	function ThemeManager:LoadDefault()
@@ -154,11 +148,9 @@ local ThemeManager = {} do
 		writefile(self.Folder .. '/themes/default.txt', theme)
 	end
 
-	-- groupbox holds the theme list and saving, custom (optional) holds the colour slots
 	function ThemeManager:CreateThemeManager(groupbox, custom)
 		custom = custom or groupbox
 
-		-- every slot: a label with a picker on the right, and a transparency bar where it makes sense
 		for _, slot in ipairs(Slots) do
 			local picker = custom:AddLabel(slot.Name):AddColorPicker(slot.Id, {
 				Default = self.Library[slot.Lib or slot.Id] or Color3.new(1, 1, 1),
@@ -185,7 +177,6 @@ local ThemeManager = {} do
 		custom:AddSlider('ThemeManager_BgImageAlpha', {
 			Text = 'image transparency', Default = 0.5, Min = 0, Max = 1, Rounding = 2, Compact = true,
 		})
-		custom:AddLabel('Image tint'):AddColorPicker('ThemeManager_BgImageTint', { Default = Color3.new(1, 1, 1), Title = 'Image tint' })
 
 		local ThemesArray = {}
 		for Name, Theme in next, self.BuiltInThemes do
@@ -210,7 +201,6 @@ local ThemeManager = {} do
 		groupbox:AddDropdown('ThemeManager_CustomThemeList', { Text = 'Custom themes', Values = self:ReloadCustomThemes(), AllowNull = true, Default = 1 })
 		groupbox:AddDivider()
 
-		-- save / load share a row, refresh / default share a row
 		groupbox:AddButton('Save theme', function()
 			self:SaveCustomTheme(Options.ThemeManager_CustomThemeName.Value)
 
@@ -263,24 +253,11 @@ local ThemeManager = {} do
 		local pending = 0
 		local function UpdateImage()
 			if self.Applying then return end
-			-- wait until typing / pasting stops so a link is not downloaded letter by letter
+
 			pending += 1
 			local mine = pending
 			task.delay(0.6, function()
 				if mine ~= pending then return end
-
-				-- the picture sits behind the menu: let every layer that is still solid show it through
-				if Options.ThemeManager_BgImage.Value ~= '' then
-					self.Applying = true
-					for id, t in next, Presets['Picture'] do
-						local picker = Options[id]
-						if picker and (picker.Transparency or 0) == 0 and t > 0 then
-							picker:SetValueRGB(picker.Value, t)
-						end
-					end
-					self.Applying = false
-					self:ThemeUpdate()
-				end
 
 				self:UpdateBackgroundImage()
 			end)
@@ -288,11 +265,9 @@ local ThemeManager = {} do
 
 		Options.ThemeManager_BgImage:OnChanged(UpdateImage)
 		Options.ThemeManager_BgImageAlpha:OnChanged(UpdateImage)
-		Options.ThemeManager_BgImageTint:OnChanged(UpdateImage)
 
 		ThemeManager:LoadDefault()
 
-		-- configs should not overwrite what the theme owns
 		pcall(function()
 			if self.Library.SaveManager and self.Library.SaveManager.SetIgnoreIndexes then
 				self.Library.SaveManager:SetIgnoreIndexes(self.IgnoreIndexes)
@@ -347,7 +322,6 @@ local ThemeManager = {} do
 		for i = 1, #list do
 			local file = list[i]
 			if file:sub(-5) == '.json' then
-				-- i hate this but it has to be done ...
 
 				local pos = file:find('.json', 1, true)
 				local char = file:sub(pos, pos)
@@ -372,9 +346,6 @@ local ThemeManager = {} do
 
 	function ThemeManager:BuildFolderTree()
 		local paths = {}
-
-		-- build the entire tree if a path is like some-hub/phantom-forces
-		-- makefolder builds the entire tree on Synapse X but not other exploits
 
 		local parts = self.Folder:split('/')
 		for idx = 1, #parts do
@@ -408,7 +379,6 @@ local ThemeManager = {} do
 		self:CreateThemeManager(groupbox)
 	end
 
-	-- everything goes in the groupbox you pass (a second one is optional for the colour slots)
 	function ThemeManager:ApplyToGroupbox(groupbox, custom)
 		assert(self.Library, 'Must set ThemeManager.Library first!')
 		self:CreateThemeManager(groupbox, custom)
