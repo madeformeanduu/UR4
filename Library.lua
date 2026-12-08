@@ -227,6 +227,9 @@ local Library = {
     RiskColor = Color3.fromRGB(255, 50, 50),
 
     Black = Color3.new(0, 0, 0);
+    WindowColor = Color3.fromRGB(28, 28, 28);
+    PanelColor = Color3.fromRGB(28, 28, 28);
+    GroupboxColor = Color3.fromRGB(20, 20, 20);
     InlineColor = Color3.fromRGB(50, 50, 50);
     ElementColor = Color3.fromRGB(28, 28, 28);
     HoverColor = Color3.fromRGB(0, 85, 255);
@@ -726,7 +729,7 @@ end;
 Library.AccentColorDark = Library:GetDarkerColor(Library.AccentColor);
 Library.GradientColor = Library:GetDarkerColor(Library.MainColor);
 
-Library.ColorTransparency = { BackgroundColor = 0; MainColor = 0; AccentColor = 0; ElementColor = 0; FontColor = 0; TextStrokeColor = 0; };
+Library.ColorTransparency = { BackgroundColor = 0; MainColor = 0; AccentColor = 0; ElementColor = 0; FontColor = 0; TextStrokeColor = 0; WindowColor = 0; PanelColor = 0; GroupboxColor = 0; GradientColor = 0; };
 Library.TransparencyCache = {};   -- shared with the open/close fade in CreateWindow
 Library.IsOpen = false;
 Library.WindowOuter = nil;
@@ -748,6 +751,13 @@ end;
 -- applies the transparency of whatever colour key an instance is registered to
 -- (backgrounds, text and the text stroke each have their own transparency slot)
 function Library:ApplyColorTransparency(Inst)
+    if Inst:IsA('UIGradient') then
+        if Inst.Parent and Library.RegistryMap[Inst] then
+            Inst.Transparency = NumberSequence.new(Library.ColorTransparency.GradientColor or 0);
+        end;
+        return;
+    end;
+
     local Window = Library.WindowOuter;
     if not Window or not Inst.Parent then return end;
 
@@ -813,6 +823,10 @@ function Library:AddToRegistry(Instance, Properties, IsHud)
         Instance:GetPropertyChangedSignal('Parent'):Connect(function()
             task.defer(Library.ApplyColorTransparency, Library, Instance);
         end);
+        Library:ApplyColorTransparency(Instance);
+    end;
+
+    if Instance:IsA('UIGradient') then
         Library:ApplyColorTransparency(Instance);
     end;
 
@@ -4312,7 +4326,7 @@ function Library:CreateWindow(...)
     });
 
     Library:AddToRegistry(Inner, {
-        BackgroundColor3 = 'MainColor';
+        BackgroundColor3 = 'WindowColor';
         BorderColor3 = 'AccentColor';
     });
 
@@ -4413,7 +4427,7 @@ function Library:CreateWindow(...)
     
 
     Library:AddToRegistry(TabContainer, {
-        BackgroundColor3 = 'MainColor';
+        BackgroundColor3 = 'PanelColor';
         BorderColor3 = 'OutlineColor';
     });
 
@@ -4798,7 +4812,7 @@ function Library:CreateWindow(...)
             });
 
             Library:AddToRegistry(BoxOuter, {
-                BackgroundColor3 = 'BackgroundColor';
+                BackgroundColor3 = 'GroupboxColor';
                 BorderColor3 = 'OutlineColor';
             });
 
@@ -4813,7 +4827,7 @@ function Library:CreateWindow(...)
             });
 
             Library:AddToRegistry(BoxInner, {
-                BackgroundColor3 = 'BackgroundColor';
+                BackgroundColor3 = 'GroupboxColor';
             });
 
             local Highlight = Library:Create('Frame', {
@@ -4901,7 +4915,7 @@ function Library:CreateWindow(...)
             });
 
             Library:AddToRegistry(BoxOuter, {
-                BackgroundColor3 = 'BackgroundColor';
+                BackgroundColor3 = 'GroupboxColor';
                 BorderColor3 = 'OutlineColor';
             });
 
@@ -4916,7 +4930,7 @@ function Library:CreateWindow(...)
             });
 
             Library:AddToRegistry(BoxInner, {
-                BackgroundColor3 = 'BackgroundColor';
+                BackgroundColor3 = 'GroupboxColor';
             });
 
             local Highlight = Library:Create('Frame', {
@@ -4984,7 +4998,7 @@ function Library:CreateWindow(...)
                 });
 
                 Library:AddToRegistry(Block, {
-                    BackgroundColor3 = 'BackgroundColor';
+                    BackgroundColor3 = 'GroupboxColor';
                 });
 
                 local Container = Library:Create('Frame', {
