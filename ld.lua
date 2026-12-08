@@ -13025,6 +13025,13 @@ StompModeDropdown = StompDep:AddDropdown('StompMode', {
     Tooltip = 'direct = directly to their cframe. vector = above them and is a bit better',
 })
 
+SpamStompToggle = StompDep:AddToggle('SpamStomp', {
+    Text = 'Spam Stomp',
+    Tooltip = 'sends the stomp remote when ur near a player whos knocked',
+    Default = false,
+    Searchable = true,
+})
+
 StompDep:SetupDependencies({
     { Toggles.AutoStomp, true }
 })
@@ -17447,6 +17454,105 @@ do
             end
         end)
     end
+end
+
+do
+    SpamStompEnabled = false
+    SpamStompConnection = nil
+    SpamStompRemotes = {}
+
+    local function findStompRemotes()
+        local found = {}
+        local RS = game:GetService("ReplicatedStorage")
+        local paths = {
+            {"GameRemotes", "MainGameEvent"},
+            {"MainRemotes", "MainRemoteEvent"},
+            {"Remotes", "MainRemoteEvent"},
+            {"MainEvent"},
+            {"MainRemoteEvent"},
+            {"StompEvent"},
+            {"Events", "MainServer"},
+        }
+        for _, path in ipairs(paths) do
+            local cur = RS
+            local ok = true
+            for i = 1, #path do
+                cur = cur:FindFirstChild(path[i])
+                if not cur then ok = false break end
+            end
+            if ok and cur and (cur:IsA("RemoteEvent") or cur:IsA("UnreliableRemoteEvent")) then
+                found[#found + 1] = cur
+            end
+        end
+        for _, v in ipairs(RS:GetDescendants()) do
+            if v:IsA("RemoteEvent") or v:IsA("UnreliableRemoteEvent") then
+                local n = v.Name:lower()
+                if n:find("stomp") or n:find("maingame") or n:find("mainremote") then
+                    found[#found + 1] = v
+                end
+            end
+        end
+        return found
+    end
+
+    local function isKnocked(player)
+        if not player or not player.Character then return false end
+        local be = player.Character:FindFirstChild("BodyEffects")
+        if not be then return false end
+        local ko = be:FindFirstChild("K.O")
+        local dead = be:FindFirstChild("Dead")
+        if dead and dead.Value == true then return false end
+        return ko and ko.Value == true
+    end
+
+    local function findNearestKnockedPlayer()
+        local localChar = _56.Character
+        local localHRP = localChar and localChar:FindFirstChild("HumanoidRootPart")
+        if not localHRP then return nil end
+
+        local nearest = nil
+        local nearestDist = 15
+
+        for _, player in ipairs(game:GetService("Players"):GetPlayers()) do
+            if player ~= _56 and player.Character and isKnocked(player) then
+                local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local dist = (localHRP.Position - hrp.Position).Magnitude
+                    if dist <= nearestDist then
+                        nearestDist = dist
+                        nearest = player
+                    end
+                end
+            end
+        end
+
+        return nearest
+    end
+
+    SpamStompToggle:OnChanged(function(value)
+        SpamStompEnabled = value
+        if value then
+            SpamStompRemotes = findStompRemotes()
+            if SpamStompConnection then return end
+            SpamStompConnection = _52.RenderStepped:Connect(function()
+                if not SpamStompEnabled then return end
+                local target = findNearestKnockedPlayer()
+                if not target then return end
+                for i = 1, #SpamStompRemotes do
+                    local remote = SpamStompRemotes[i]
+                    if remote and remote.Parent then
+                        pcall(function() remote:FireServer("Stomp") end)
+                    end
+                end
+            end)
+        else
+            if SpamStompConnection then
+                SpamStompConnection:Disconnect()
+                SpamStompConnection = nil
+            end
+            SpamStompRemotes = {}
+        end
+    end)
 end
 
 -- grab
