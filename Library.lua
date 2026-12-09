@@ -1655,7 +1655,8 @@ do
         do
             local Container = Library:Create('Frame', {
                 BackgroundTransparency = 1;
-                Size = UDim2.new(1, 0, 0, 18);
+                Size = UDim2.new(1, 0, 0, 0);
+                ClipsDescendants = true;
                 Visible = false;
                 ZIndex = 110;
                 Parent = Library.KeybindContainer;
@@ -1725,6 +1726,34 @@ do
 
             function KeybindsToggle:SetVisibility(Bool)
                 Container.Visible = Bool;
+            end;
+
+            function KeybindsToggle:SetShown(Bool)
+                if KeybindsToggle.Shown == Bool then return end;
+                local First = KeybindsToggle.Shown == nil;
+                KeybindsToggle.Shown = Bool;
+                Container:SetAttribute('Shown', Bool);
+
+                if Bool then
+                    Container.Visible = true;
+                    if First then
+                        Container.Size = UDim2.new(1, 0, 0, 18);
+                    else
+                        Library:Tween(Container, 0.2, { Size = UDim2.new(1, 0, 0, 18) });
+                    end;
+                else
+                    if First then
+                        Container.Size = UDim2.new(1, 0, 0, 0);
+                        Container.Visible = false;
+                    else
+                        Library:Tween(Container, 0.2, { Size = UDim2.new(1, 0, 0, 0) });
+                        task.delay(0.22, function()
+                            if not KeybindsToggle.Shown then
+                                Container.Visible = false;
+                            end;
+                        end);
+                    end;
+                end;
             end;
 
             function KeybindsToggle:SetNormal(Bool)
@@ -1844,16 +1873,16 @@ do
 
             if KeybindsToggle.Loaded then
                 KeybindsToggle:SetNormal(not ShowToggle);
-                KeybindsToggle:SetVisibility(true);
                 KeybindsToggle:SetText(string.format('[%s] %s (%s)', tostring(KeyPicker.Value), Info.Text, KeyPicker.Mode));
                 KeybindsToggle:Display(State);
+                KeybindsToggle:SetShown(State and true or false);
             end;
 
             local YSize = 0;
             local XSize = 0;
 
             for _, Frame in next, Library.KeybindContainer:GetChildren() do
-                if Frame:IsA('Frame') and Frame.Visible then
+                if Frame:IsA('Frame') and Frame:GetAttribute('Shown') then
                     YSize = YSize + 18;
                     local Label = Frame:FindFirstChild('TextLabel', true);
                     if Label then
@@ -1865,7 +1894,7 @@ do
                 end;
             end;
 
-            Library.KeybindFrame.Size = UDim2.new(0, math.max(XSize + 10, 220), 0, YSize + 29);
+            Library:Tween(Library.KeybindFrame, 0.2, { Size = UDim2.new(0, math.max(XSize + 10, 220), 0, YSize + 29) });
         end;
 
         function KeyPicker:GetState()
