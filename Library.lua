@@ -1575,10 +1575,6 @@ do
             SyncToggleState = Info.SyncToggleState or false;
         };
 
-        KeyPicker.NoUI = Info.NoUI;
-        KeyPicker.Name = Info.Text;
-        table.insert(Library.KeyPickers, KeyPicker);
-
         if KeyPicker.SyncToggleState then
             Info.Modes = { 'Toggle' }
             Info.Mode = 'Toggle'
@@ -1655,16 +1651,103 @@ do
             Parent = ModeSelectInner;
         });
 
-        local ContainerLabel = Library:CreateLabel({
-            TextXAlignment = Enum.TextXAlignment.Left;
-            Size = UDim2.new(1, 0, 0, 18);
-            TextSize = 13;
-            Visible = false;
-            ZIndex = 110;
-            Parent = Library.KeybindContainer;
-        },  true);
+        local KeybindsToggle = {};
+        do
+            local Container = Library:Create('Frame', {
+                BackgroundTransparency = 1;
+                Size = UDim2.new(1, 0, 0, 18);
+                Visible = false;
+                ZIndex = 110;
+                Parent = Library.KeybindContainer;
+            });
 
-        KeyPicker.MenuLabel = ContainerLabel;
+            local Outer = Library:Create('Frame', {
+                BackgroundColor3 = Color3.new(0, 0, 0);
+                BorderColor3 = Color3.new(0, 0, 0);
+                Size = UDim2.new(0, 13, 0, 13);
+                Position = UDim2.new(0, 0, 0, 6);
+                ZIndex = 110;
+                Parent = Container;
+            });
+
+            Library:AddToRegistry(Outer, { BorderColor3 = 'Black'; });
+
+            local Inner = Library:Create('Frame', {
+                BackgroundColor3 = Library.MainColor;
+                BorderColor3 = Library.OutlineColor;
+                BorderMode = Enum.BorderMode.Inset;
+                Size = UDim2.new(1, 0, 1, 0);
+                ZIndex = 111;
+                Parent = Outer;
+            });
+
+            Library:AddToRegistry(Inner, {
+                BackgroundColor3 = 'MainColor';
+                BorderColor3 = 'OutlineColor';
+            });
+
+            local Label = Library:CreateLabel({
+                BackgroundTransparency = 1;
+                Size = UDim2.new(0, 216, 1, 0);
+                Position = UDim2.new(1, 6, 0, -1);
+                TextSize = 14;
+                Text = '';
+                TextXAlignment = Enum.TextXAlignment.Left;
+                ZIndex = 111;
+                Parent = Inner;
+            });
+
+            local Region = Library:Create('Frame', {
+                BackgroundTransparency = 1;
+                Size = UDim2.new(0, 170, 1, 0);
+                ZIndex = 113;
+                Parent = Outer;
+            });
+
+            Library:OnHighlight(Region, Outer,
+                { BorderColor3 = 'AccentColor' },
+                { BorderColor3 = 'Black' }
+            );
+
+            function KeybindsToggle:Display(State)
+                Inner.BackgroundColor3 = State and Library.AccentColor or Library.MainColor;
+                Inner.BorderColor3 = State and Library.AccentColorDark or Library.OutlineColor;
+                Label.TextColor3 = State and Library.AccentColor or Library.FontColor;
+
+                Library.RegistryMap[Inner].Properties.BackgroundColor3 = State and 'AccentColor' or 'MainColor';
+                Library.RegistryMap[Inner].Properties.BorderColor3 = State and 'AccentColorDark' or 'OutlineColor';
+                Library.RegistryMap[Label].Properties.TextColor3 = State and 'AccentColor' or 'FontColor';
+            end;
+
+            function KeybindsToggle:SetText(Text)
+                Label.Text = Text;
+            end;
+
+            function KeybindsToggle:SetVisibility(Bool)
+                Container.Visible = Bool;
+            end;
+
+            function KeybindsToggle:SetNormal(Bool)
+                KeybindsToggle.Normal = Bool;
+
+                Outer.BackgroundTransparency = Bool and 1 or 0;
+                Inner.BackgroundTransparency = Bool and 1 or 0;
+                Inner.BorderSizePixel = Bool and 0 or 1;
+                Label.Position = Bool and UDim2.new(1, -13, 0, -1) or UDim2.new(1, 6, 0, -1);
+            end;
+
+            Library:GiveSignal(Region.InputBegan:Connect(function(Input)
+                if KeybindsToggle.Normal then return end;
+
+                if (Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame()) or Input.UserInputType == Enum.UserInputType.Touch then
+                    KeyPicker.Toggled = not KeyPicker.Toggled;
+                    KeyPicker:DoClick();
+                    KeyPicker:Update();
+                end;
+            end));
+
+            KeybindsToggle.Loaded = true;
+        end;
 
         local Modes = Info.Modes or { 'Always', 'Toggle', 'Hold' };
         local ModeButtons = {};
@@ -1757,13 +1840,32 @@ do
             end;
 
             local State = KeyPicker:GetState();
+            local ShowToggle = Library.ShowToggleFrameInKeybinds and KeyPicker.Mode == 'Toggle';
 
-            KeyPicker.LastState = State;
-            ContainerLabel.Text = string.format('[%s] %s (%s)', KeyPicker.Value, Info.Text, KeyPicker.Mode);
-            ContainerLabel.TextColor3 = State and Library.AccentColor or Library.FontColor;
-            Library.RegistryMap[ContainerLabel].Properties.TextColor3 = State and 'AccentColor' or 'FontColor';
+            if KeybindsToggle.Loaded then
+                KeybindsToggle:SetNormal(not ShowToggle);
+                KeybindsToggle:SetVisibility(true);
+                KeybindsToggle:SetText(string.format('[%s] %s (%s)', tostring(KeyPicker.Value), Info.Text, KeyPicker.Mode));
+                KeybindsToggle:Display(State);
+            end;
 
-            Library:RefreshKeybindMenu();
+            local YSize = 0;
+            local XSize = 0;
+
+            for _, Frame in next, Library.KeybindContainer:GetChildren() do
+                if Frame:IsA('Frame') and Frame.Visible then
+                    YSize = YSize + 18;
+                    local Label = Frame:FindFirstChild('TextLabel', true);
+                    if Label then
+                        local LabelSize = Label.TextBounds.X + 20;
+                        if LabelSize > XSize then
+                            XSize = LabelSize;
+                        end;
+                    end;
+                end;
+            end;
+
+            Library.KeybindFrame.Size = UDim2.new(0, math.max(XSize + 10, 220), 0, YSize + 29);
         end;
 
         function KeyPicker:GetState()
@@ -4055,97 +4157,17 @@ do
     })
 
     Library.KeybindFrame = KeybindOuter;
-    Library.KeybindTitle = KeybindLabel;
     Library.KeybindContainer = KeybindContainer;
     Library:MakeDraggable(KeybindOuter);
 end;
 
-Library.KeyPickers = {};
-Library.KeybindOnlyActive = false;
-Library.KeybindHideUnbound = false;
-Library.KeybindMenuMinWidth = 210;
-
-function Library:RefreshKeybindMenu()
-    local Frame = Library.KeybindFrame;
-    if not Frame then return end;
-
-    local Y, X, Active, Total = 0, 0, 0, 0;
-
-    for _, Picker in next, Library.KeyPickers do
-        local Label = Picker.MenuLabel;
-        if Label and not Picker.NoUI then
-            local State = Picker:GetState();
-            local Unbound = Picker.Value == 'None' or Picker.Value == nil;
-            local Show = not (Library.KeybindOnlyActive and not State) and not (Library.KeybindHideUnbound and Unbound);
-
-            Total = Total + 1;
-            if State then Active = Active + 1 end;
-
-            Label.LayoutOrder = State and 0 or 1;
-            Label.Visible = Show;
-
-            if Show then
-                Y = Y + 18;
-                if Label.TextBounds.X > X then X = Label.TextBounds.X end;
-            end;
-        end;
-    end;
-
-    if Library.KeybindTitle then
-        Library.KeybindTitle.Text = string.format('Keybinds (%d/%d)', Active, Total);
-    end;
-
-    Frame.Size = UDim2.new(0, math.max(X + 10, Library.KeybindMenuMinWidth), 0, Y + 23);
-end;
+Library.ShowToggleFrameInKeybinds = true;
 
 function Library:SetKeybindMenuVisible(Bool)
     if Library.KeybindFrame then
         Library.KeybindFrame.Visible = Bool and true or false;
-        if Bool then Library:RefreshKeybindMenu() end;
     end;
 end;
-
-function Library:SetKeybindMenuOnlyActive(Bool)
-    Library.KeybindOnlyActive = Bool and true or false;
-    Library:RefreshKeybindMenu();
-end;
-
-function Library:SetKeybindMenuHideUnbound(Bool)
-    Library.KeybindHideUnbound = Bool and true or false;
-    Library:RefreshKeybindMenu();
-end;
-
-function Library:AddKeybindMenuControls(Groupbox)
-    Groupbox:AddToggle('KeybindMenu_Visible', {
-        Text = 'Keybind menu';
-        Default = Library.KeybindFrame and Library.KeybindFrame.Visible or false;
-        Callback = function(Value) Library:SetKeybindMenuVisible(Value) end;
-    });
-    Groupbox:AddToggle('KeybindMenu_OnlyActive', {
-        Text = 'Only show active';
-        Default = Library.KeybindOnlyActive;
-        Callback = function(Value) Library:SetKeybindMenuOnlyActive(Value) end;
-    });
-    Groupbox:AddToggle('KeybindMenu_HideUnbound', {
-        Text = 'Hide unbound';
-        Default = Library.KeybindHideUnbound;
-        Callback = function(Value) Library:SetKeybindMenuHideUnbound(Value) end;
-    });
-end;
-
-task.spawn(function()
-    while ScreenGui.Parent do
-        task.wait(0.1);
-        local Frame = Library.KeybindFrame;
-        if Frame and Frame.Visible then
-            for _, Picker in next, Library.KeyPickers do
-                if Picker.MenuLabel and not Picker.NoUI and Picker.LastState ~= nil and Picker:GetState() ~= Picker.LastState then
-                    Picker:Update();
-                end;
-            end;
-        end;
-    end;
-end);
 
 function Library:SetWatermarkVisibility(Bool)
     Library.Watermark.Visible = Bool;
