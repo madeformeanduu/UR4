@@ -1,3 +1,5 @@
+--!native
+--!optimize 2
 InputService = game:GetService('UserInputService');
 TextService = game:GetService('TextService');
 CoreGui = game:GetService('CoreGui');
@@ -132,7 +134,7 @@ function _fetchMainlogo()
     if not ok or type(resp) ~= "table" then return nil end
     if tonumber(resp.StatusCode) ~= 200 then return nil end
     if type(resp.Body) ~= "string" or #resp.Body == 0 then return nil end
-    
+
     if resp.Body:sub(1, 1) ~= "{" then
         return resp.Body
     end
@@ -243,10 +245,8 @@ local Library = {
     Searchables = {};
     IsMobile = DetectMobile();
 
-    -- settings context menus (Toggle:AddSettings)
     SettingsMenus = {};
 
-    -- default position for Library:Notify (see Library:SetNotifyPosition)
     NotifyPosition = 'topleft';
     NotifyAreas = {};
     NotifyCounter = 0;
@@ -295,7 +295,7 @@ local function GetTeamsString()
     end;
 
     table.sort(TeamList, function(str1, str2) return str1 < str2 end);
-    
+
     return TeamList;
 end;
 
@@ -345,7 +345,6 @@ function Library:Create(Class, Properties)
     return _Instance;
 end;
 
--- animation helpers
 function Library:Tween(Inst, Time, Props, Style)
     local T = TweenService:Create(Inst, TweenInfo.new(Time, Style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), Props);
     T:Play();
@@ -522,8 +521,6 @@ function Library:OnHighlight(HighlightInstance, Instance, Properties, Properties
     end)
 end;
 
--- Ctx is the GuiObject being interacted with. Anything inside a settings popup
--- (or inside a parent of a nested popup) is never blocked by that popup.
 function Library:MouseIsOverOpenedFrame(Ctx, IgnorePopups)
     for Frame, _ in next, Library.OpenedFrames do
         if Library:IsMouseOverFrame(Frame) then
@@ -570,7 +567,6 @@ function Library:IsMouseOverFrame(Frame)
     end;
 end;
 
--- raises the ZIndex of an instance and everything inside it
 function Library:BumpZIndex(Inst, Amount)
     if Inst:IsA('GuiObject') then
         Inst.ZIndex = Inst.ZIndex + Amount;
@@ -583,7 +579,6 @@ function Library:BumpZIndex(Inst, Amount)
     end;
 end;
 
--- closes every open settings context menu (Toggle:AddSettings)
 function Library:CloseSettingsMenus()
     for _, Menu in next, Library.SettingsMenus do
         if Menu.Opened then
@@ -625,7 +620,7 @@ function Library:AddSearchable(Box, Info, Inst, Kind)
 
     while Cur and Guard < 16 do
         Guard = Guard + 1
-        -- elements living inside a settings context menu can't be jumped to
+
         if Cur.NoSearch then return end
         WindowTab = WindowTab or Cur.WindowTab
         TabboxTab = TabboxTab or Cur.TabboxTab
@@ -730,26 +725,23 @@ Library.AccentColorDark = Library:GetDarkerColor(Library.AccentColor);
 Library.GradientColor = Library:GetDarkerColor(Library.MainColor);
 
 Library.ColorTransparency = { BackgroundColor = 0; MainColor = 0; AccentColor = 0; ElementColor = 0; FontColor = 0; TextStrokeColor = 0; WindowColor = 0; PanelColor = 0; GroupboxColor = 0; GradientColor = 0; };
-Library.TransparencyCache = {};   -- shared with the open/close fade in CreateWindow
+Library.TransparencyCache = {};
 Library.IsOpen = false;
 Library.WindowOuter = nil;
 
--- sets a transparency prop and keeps the open/close fade cache in sync
 function Library:SetTransparencyProp(Inst, Prop, Value)
     local Cache = Library.TransparencyCache[Inst];
 
     if Cache and Cache[Prop] ~= nil then
         Cache[Prop] = Value;
         if not Library.IsOpen then
-            return; -- menu is faded out, it will fade in to the new value
+            return;
         end;
     end;
 
     Inst[Prop] = Value;
 end;
 
--- applies the transparency of whatever colour key an instance is registered to
--- (backgrounds, text and the text stroke each have their own transparency slot)
 function Library:ApplyColorTransparency(Inst)
     if Inst:IsA('UIGradient') then
         if Inst.Parent and Library.RegistryMap[Inst] then
@@ -767,7 +759,6 @@ function Library:ApplyColorTransparency(Inst)
     local Gui = Inst:IsA('UIStroke') and Inst.Parent or Inst;
     if not Gui:IsA('GuiObject') then return end;
 
-    -- only the main window, and not the search results list (zindex 30+)
     if not Inst:IsDescendantOf(Window) or Gui.ZIndex >= 30 then return end;
 
     local Properties = Reg.Properties;
@@ -792,7 +783,6 @@ function Library:ApplyColorTransparency(Inst)
 
     Library:SetTransparencyProp(Inst, 'BackgroundTransparency', T);
 
-    -- the black outline frame behind an inset frame would show through, so match it
     local Parent = Inst.Parent;
     if Parent and Parent:IsA('Frame') and Inst.BorderMode == Enum.BorderMode.Inset then
         local ParentReg = Library.RegistryMap[Parent];
@@ -819,7 +809,7 @@ function Library:AddToRegistry(Instance, Properties, IsHud)
 
     if (type(Properties.TextColor3) == 'string' and Instance:IsA('GuiObject'))
         or (type(Properties.Color) == 'string' and Instance:IsA('UIStroke')) then
-        -- labels are registered before they are parented, so apply once they land in the window
+
         Instance:GetPropertyChangedSignal('Parent'):Connect(function()
             task.defer(Library.ApplyColorTransparency, Library, Instance);
         end);
@@ -831,7 +821,7 @@ function Library:AddToRegistry(Instance, Properties, IsHud)
     end;
 
     if Properties.BackgroundColor3 and Instance:IsA('GuiObject') then
-        -- some elements swap their background color at runtime (tabs, toggles), so re-apply when it changes
+
         Instance:GetPropertyChangedSignal('BackgroundColor3'):Connect(function()
             task.defer(Library.ApplyColorTransparency, Library, Instance);
         end);
@@ -878,13 +868,11 @@ function Library:UpdateColorsUsingRegistry()
     end;
 end;
 
--- Source: an asset id, rbxassetid:// link, http(s) url (downloaded once and cached) or a file in your workspace
-function Library:SetBackgroundImage(Source, Transparency, Tint)
+function Library:SetBackgroundImage(Source, Transparency)
     local Label = Library.BackgroundImageLabel;
     if not Label then return end;
 
     Library.BackgroundImageTransparency = Transparency or Library.BackgroundImageTransparency or 0.5;
-    if Tint then Label.ImageColor3 = Tint end;
 
     local function Show(Image)
         Label.Image = Image or '';
@@ -931,18 +919,17 @@ function Library:SetBackgroundImage(Source, Transparency, Tint)
 end;
 
 function Library:GiveSignal(Signal)
-    -- Only used for signals not attached to library instances, as those should be cleaned up on object destruction by Roblox
+
     table.insert(Library.Signals, Signal)
 end
 
 function Library:Unload()
-    -- Unload all of the signals
+
     for Idx = #Library.Signals, 1, -1 do
         local Connection = table.remove(Library.Signals, Idx)
         Connection:Disconnect()
     end
 
-     -- Call our unload callback, maybe to undo some hooks etc
     if Library.OnUnload then
         Library.OnUnload()
     end
@@ -960,7 +947,6 @@ Library:GiveSignal(ScreenGui.DescendantRemoving:Connect(function(Instance)
     end;
 end))
 
--- forward declared so the addons below (AddSettings) can build groupbox-like containers
 local BaseGroupbox = {};
 local BaseAddons = {};
 
@@ -969,7 +955,6 @@ do
 
     function Funcs:AddColorPicker(Idx, Info)
         local ToggleLabel = self.TextLabel;
-        -- local Container = self.Container;
 
         assert(Info.Default, 'AddColorPicker: Missing default value.');
 
@@ -1000,7 +985,6 @@ do
             Parent = ToggleLabel;
         });
 
-        -- Transparency image taken from https://github.com/matas3535/SplixPrivateDrawingLibrary/blob/main/Library.lua cus i'm lazy
         local CheckerFrame = Library:Create('ImageLabel', {
             BorderSizePixel = 0;
             Size = UDim2.new(0, 27, 0, 13);
@@ -1109,7 +1093,7 @@ do
             Parent = HueSelectorOuter;
         });
 
-        local HueCursor = Library:Create('Frame', { 
+        local HueCursor = Library:Create('Frame', {
             BackgroundColor3 = Color3.new(1, 1, 1);
             AnchorPoint = Vector2.new(0, 0.5);
             BorderColor3 = Color3.new(0, 0, 0);
@@ -1175,8 +1159,8 @@ do
         });
 
         local TransparencyBoxOuter, TransparencyBoxInner, TransparencyCursor;
-        
-        if Info.Transparency then 
+
+        if Info.Transparency then
             TransparencyBoxOuter = Library:Create('Frame', {
                 BorderColor3 = Color3.new(0, 0, 0);
                 Position = UDim2.fromOffset(4, 251);
@@ -1204,7 +1188,7 @@ do
                 Parent = TransparencyBoxInner;
             });
 
-            TransparencyCursor = Library:Create('Frame', { 
+            TransparencyCursor = Library:Create('Frame', {
                 BackgroundColor3 = Color3.new(1, 1, 1);
                 AnchorPoint = Vector2.new(0.5, 0);
                 BorderColor3 = Color3.new(0, 0, 0);
@@ -1219,12 +1203,11 @@ do
             Position = UDim2.fromOffset(5, 5);
             TextXAlignment = Enum.TextXAlignment.Left;
             TextSize = 14;
-            Text = ColorPicker.Title,--Info.Default;
+            Text = ColorPicker.Title,
             TextWrapped = false;
             ZIndex = 16;
             Parent = PickerFrameInner;
         });
-
 
         local ContextMenu = {}
         do
@@ -1319,7 +1302,7 @@ do
                     TextXAlignment = Enum.TextXAlignment.Left,
                 });
 
-                Library:OnHighlight(Button, Button, 
+                Library:OnHighlight(Button, Button,
                     { TextColor3 = 'AccentColor' },
                     { TextColor3 = 'FontColor' }
                 );
@@ -1344,7 +1327,6 @@ do
                 end
                 ColorPicker:SetValueRGB(Library.ColorClipboard)
             end)
-
 
             ContextMenu:AddOption('Copy HEX', function()
                 pcall(setclipboard, ColorPicker.Value:ToHex())
@@ -1515,7 +1497,6 @@ do
             end
         end);
 
-        -- [TOUCH] long press opens the copy/paste menu (right click replacement)
         Library:OnLongPress(DisplayFrame, function()
             ContextMenu:Show()
             ColorPicker:Hide()
@@ -1563,7 +1544,6 @@ do
             end
         end))
 
-        -- when living inside a settings context menu, the picker has to draw above it
         if self.Groupbox and self.Groupbox.InSettings then
             Library:BumpZIndex(PickerFrameOuter, 10);
             Library:BumpZIndex(ContextMenu.Container, 10);
@@ -1587,13 +1567,17 @@ do
         local KeyPicker = {
             Value = Info.Default;
             Toggled = false;
-            Mode = Info.Mode or 'Toggle'; -- Always, Toggle, Hold
+            Mode = Info.Mode or 'Toggle';
             Type = 'KeyPicker';
             Callback = Info.Callback or function(Value) end;
             ChangedCallback = Info.ChangedCallback or function(New) end;
 
             SyncToggleState = Info.SyncToggleState or false;
         };
+
+        KeyPicker.NoUI = Info.NoUI;
+        KeyPicker.Name = Info.Text;
+        table.insert(Library.KeyPickers, KeyPicker);
 
         if KeyPicker.SyncToggleState then
             Info.Modes = { 'Toggle' }
@@ -1679,6 +1663,8 @@ do
             ZIndex = 110;
             Parent = Library.KeybindContainer;
         },  true);
+
+        KeyPicker.MenuLabel = ContainerLabel;
 
         local Modes = Info.Modes or { 'Always', 'Toggle', 'Hold' };
         local ModeButtons = {};
@@ -1772,26 +1758,12 @@ do
 
             local State = KeyPicker:GetState();
 
+            KeyPicker.LastState = State;
             ContainerLabel.Text = string.format('[%s] %s (%s)', KeyPicker.Value, Info.Text, KeyPicker.Mode);
-
-            ContainerLabel.Visible = true;
             ContainerLabel.TextColor3 = State and Library.AccentColor or Library.FontColor;
-
             Library.RegistryMap[ContainerLabel].Properties.TextColor3 = State and 'AccentColor' or 'FontColor';
 
-            local YSize = 0
-            local XSize = 0
-
-            for _, Label in next, Library.KeybindContainer:GetChildren() do
-                if Label:IsA('TextLabel') and Label.Visible then
-                    YSize = YSize + 18;
-                    if (Label.TextBounds.X > XSize) then
-                        XSize = Label.TextBounds.X
-                    end
-                end;
-            end;
-
-            Library.KeybindFrame.Size = UDim2.new(0, math.max(XSize + 10, 210), 0, YSize + 23)
+            Library:RefreshKeybindMenu();
         end;
 
         function KeyPicker:GetState()
@@ -1863,7 +1835,6 @@ do
                 end;
             end);
 
-            -- so the click that started picking is not captured
             task.wait(0.2);
 
             local Event;
@@ -1888,7 +1859,6 @@ do
                 Break = true;
                 Event:Disconnect();
 
-                -- backspace, or clicking the box again, unbinds
                 if Key == 'Backspace' or (Key == 'MB1' and Library:IsMouseOverFrame(PickOuter)) then
                     Picking = false;
                     KeyPicker:Unbind();
@@ -1903,7 +1873,6 @@ do
 
                 Library:AttemptSave();
 
-                -- wait a frame so this same press does not also trigger the new bind
                 task.defer(function()
                     Picking = false;
                     KeyPicker:Update();
@@ -1916,7 +1885,6 @@ do
                 return;
             end;
 
-            -- [TOUCH] tapping the box opens the menu (set key / unbind / mode)
             if Input.UserInputType == Enum.UserInputType.Touch then
                 ModeSelectOuter.Visible = not ModeSelectOuter.Visible;
             elseif Input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -1932,7 +1900,7 @@ do
             end;
 
             if (not Picking) and Input.KeyCode == Enum.KeyCode.Backspace and Library:IsMouseOverFrame(PickOuter) then
-                -- only when the box is really on screen
+
                 local Node = PickOuter;
                 while Node and Node:IsA('GuiObject') and Node.Visible do
                     Node = Node.Parent;
@@ -1969,7 +1937,6 @@ do
             if IsClick(Input) then
                 local AbsPos, AbsSize = ModeSelectOuter.AbsolutePosition, ModeSelectOuter.AbsoluteSize;
 
-                -- [TOUCH] don't instantly close the menu on the same tap that opened it
                 if (Mouse.X < AbsPos.X or Mouse.X > AbsPos.X + AbsSize.X
                     or Mouse.Y < (AbsPos.Y - 20 - 1) or Mouse.Y > AbsPos.Y + AbsSize.Y)
                     and not Library:IsMouseOverFrame(PickOuter) then
@@ -1989,7 +1956,6 @@ do
             end;
         end))
 
-        -- when living inside a settings context menu, the mode menu has to draw above it
         if self.Groupbox and self.Groupbox.InSettings then
             Library:BumpZIndex(ModeSelectOuter, 10);
         end;
@@ -2026,7 +1992,6 @@ do
             Width = Width;
             Children = {};
 
-            -- sizing hints read by AddSlider / AddToggle so they fit the narrower popup
             SliderMaxSize = Width - 16;
             ToggleLabelWidth = Width - 33;
             ToggleRegionWidth = math.max(Width - 33 - 46, 40);
@@ -2036,7 +2001,6 @@ do
             NoSearch = true;
         };
 
-        -- find owning groupbox / parent settings menu (for nesting)
         Settings.ParentBox = self.Groupbox;
 
         do
@@ -2051,7 +2015,6 @@ do
             end;
         end;
 
-        -- ---- the button on the toggle ----
         local GearOuter = Library:Create('Frame', {
             BackgroundColor3 = Color3.new(0, 0, 0);
             BorderColor3 = Color3.new(0, 0, 0);
@@ -2121,7 +2084,6 @@ do
             Library:AddToolTip(Info.Tooltip, GearOuter);
         end;
 
-        -- ---- the popup ----
         local PopupOuter = Library:Create('Frame', {
             Name = 'SettingsMenu';
             BackgroundColor3 = Color3.new(0, 0, 0);
@@ -2132,7 +2094,6 @@ do
             Parent = ScreenGui;
         });
 
-        -- invisible button underneath the contents: stops clicks reaching what is behind
         Library:Create('TextButton', {
             BackgroundTransparency = 1;
             Size = UDim2.new(1, 0, 1, 0);
@@ -2192,7 +2153,6 @@ do
             Parent = PopupContainer;
         });
 
-        -- everything the groupbox functions create inside the popup gets lifted above the main window
         local Bumped = setmetatable({}, { __mode = 'k' });
 
         PopupContainer.DescendantAdded:Connect(function(Desc)
@@ -2240,7 +2200,6 @@ do
             local X = BtnPos.X;
             local Y = BtnPos.Y + BtnSize.Y + 3;
 
-            -- keep it on screen
             if X + W > View.X - 4 then
                 X = math.max(BtnPos.X + BtnSize.X - W, 4);
             end;
@@ -2265,7 +2224,7 @@ do
         end);
 
         function Settings:Show()
-            -- close every other menu except the ones this one is nested in
+
             local Keep, Walk = {}, Settings;
             while Walk do
                 Keep[Walk] = true;
@@ -2339,7 +2298,6 @@ do
             end;
         end);
 
-        -- click anywhere else closes it
         Library:GiveSignal(InputService.InputBegan:Connect(function(Input)
             if not Settings.Opened then
                 return;
@@ -2353,7 +2311,6 @@ do
                 return;
             end;
 
-            -- color pickers / dropdown lists belonging to the popup count as "inside"
             if Library:MouseIsOverOpenedFrame(nil, true) then
                 return;
             end;
@@ -2384,8 +2341,6 @@ do
         return Funcs[Key](...);
     end;
 end;
-
--- (BaseGroupbox is forward declared above so settings menus can use it)
 
 do
     local Funcs = {};
@@ -2457,7 +2412,7 @@ do
     end;
 
     function Funcs:AddButton(...)
-        -- TODO: Eventually redo this
+
         local Button = {};
         local function ProcessButtonParams(Class, Obj, ...)
             local Props = select(1, ...)
@@ -2607,8 +2562,6 @@ do
             return self
         end
 
-
-        -- Button:AddButton(...) puts up to four buttons side by side on one row; SubButton:AddButton works too
         local Row = { Button }
         local function AddToRow(...)
             if #Row >= 4 then return Row[#Row] end
@@ -2829,28 +2782,23 @@ do
             end);
         end
 
-        -- https://devforum.roblox.com/t/how-to-make-textboxes-follow-current-cursor-position/1368429/6
-        -- thank you nicemike40 :)
-
         local function Update()
             local PADDING = 2
             local reveal = Container.AbsoluteSize.X
 
             if not Box:IsFocused() or Box.TextBounds.X <= reveal - 2 * PADDING then
-                -- we aren't focused, or we fit so be normal
+
                 Box.Position = UDim2.new(0, PADDING, 0, 0)
             else
-                -- we are focused and don't fit, so adjust position
+
                 local cursor = Box.CursorPosition
                 if cursor ~= -1 then
-                    -- calculate pixel width of text from start to cursor
+
                     local subtext = string.sub(Box.Text, 1, cursor-1)
                     local width = TextService:GetTextSize(subtext, Box.TextSize, Box.Font, Vector2.new(math.huge, math.huge)).X
 
-                    -- check if we're inside the box with the cursor
                     local currentCursorPos = Box.Position.X.Offset + width
 
-                    -- adjust if necessary
                     if currentCursorPos < PADDING then
                         Box.Position = UDim2.fromOffset(PADDING-width, 0)
                     elseif currentCursorPos > reveal - PADDING - 1 then
@@ -3101,7 +3049,6 @@ do
         local Groupbox = self;
         local Container = Groupbox.Container;
 
-        -- a slider that shares a row always shows its name inside the bar
         if Host then Info.Compact = true end
 
         if not Info.Compact then
@@ -3212,7 +3159,6 @@ do
             HideBorderRight.Visible = not (X == Slider.MaxSize or X == 0);
         end;
 
-        -- keep the bar width in step with the row when sliders share it
         function Slider:Share()
             if Slider.Shared then return end
             Slider.Shared = true
@@ -3248,7 +3194,6 @@ do
                 return math.floor(Value);
             end;
 
-
             return tonumber(string.format('%.' .. Slider.Rounding .. 'f', Value))
         end;
 
@@ -3278,7 +3223,6 @@ do
                 local gPos = Fill.Size.X.Offset;
                 local Diff = mPos - (Fill.AbsolutePosition.X + gPos);
 
-                -- [TOUCH] stop the tab from scrolling while dragging the slider
                 local Scroll = SliderOuter:FindFirstAncestorWhichIsA('ScrollingFrame')
                 if Scroll then Scroll.ScrollingEnabled = false end
 
@@ -3365,7 +3309,7 @@ do
             Value = Info.Multi and {};
             Multi = Info.Multi;
             Type = 'Dropdown';
-            SpecialType = Info.SpecialType; -- can be either 'Player' or 'Team'
+            SpecialType = Info.SpecialType;
             Callback = Info.Callback or function(Value) end;
         };
 
@@ -3790,7 +3734,7 @@ do
             Dropdown:BuildDropdownList();
             Dropdown:Display();
         end
-        
+
         Library:AddSearchable(Groupbox, Info, DropdownOuter, 'Dropdown');
 
         Groupbox:AddBlank(Info.BlankSize or 5);
@@ -3805,7 +3749,7 @@ do
         local Depbox = {
             Dependencies = {};
         };
-        
+
         local Groupbox = self;
         local Container = Groupbox.Container;
 
@@ -3822,11 +3766,10 @@ do
             Visible = true;
             Parent = Holder;
         });
-        
+
         Depbox.ParentBox = Groupbox;
         Depbox.Holder = Holder;
 
-        -- keep the sizing hints of settings menus so nested elements still fit
         Depbox.SliderMaxSize = Groupbox.SliderMaxSize;
         Depbox.ToggleLabelWidth = Groupbox.ToggleLabelWidth;
         Depbox.ToggleRegionWidth = Groupbox.ToggleRegionWidth;
@@ -3893,20 +3836,6 @@ do
     end;
 end;
 
--- =====================================================================
--- Notifications
---
---   Library:Notify('Text')                       -> top left, 5 seconds
---   Library:Notify('Text', 15)                   -> top left, 15 seconds
---   Library:Notify('Text', 15, 'topright')       -> top right
---   Library:Notify('Text', 'bottom')             -> (time optional) bottom, 5 seconds
---
--- Positions: topleft, top, topright, left, center, right,
---            bottomleft, bottom, bottomright
--- (also accepts things like 'top right', 'top_right', 'tr', 'bl', 'middle'...)
---
--- Library:SetNotifyPosition('topright') changes the default for all notifications.
--- =====================================================================
 local NotifyPositions = {
     topleft     = { Anchor = Vector2.new(0, 0);   Position = UDim2.new(0, 0, 0, 40);     Align = Enum.HorizontalAlignment.Left;   Reverse = false; };
     top         = { Anchor = Vector2.new(0.5, 0); Position = UDim2.new(0.5, 0, 0, 40);   Align = Enum.HorizontalAlignment.Center; Reverse = false; };
@@ -3993,9 +3922,8 @@ function Library:SetNotifyPosition(PositionName)
     return true;
 end;
 
--- < Create other UI elements >
 do
-    -- kept for backwards compatibility (the default top left area)
+
     Library.NotificationArea = Library:GetNotificationArea('topleft');
 
     local WatermarkOuter = Library:Create('Frame', {
@@ -4060,8 +3988,6 @@ do
     Library.Watermark = WatermarkOuter;
     Library.WatermarkText = WatermarkLabel;
     Library:MakeDraggable(Library.Watermark);
-
-
 
     local KeybindOuter = Library:Create('Frame', {
         AnchorPoint = Vector2.new(0, 0.5);
@@ -4129,9 +4055,97 @@ do
     })
 
     Library.KeybindFrame = KeybindOuter;
+    Library.KeybindTitle = KeybindLabel;
     Library.KeybindContainer = KeybindContainer;
     Library:MakeDraggable(KeybindOuter);
 end;
+
+Library.KeyPickers = {};
+Library.KeybindOnlyActive = false;
+Library.KeybindHideUnbound = false;
+Library.KeybindMenuMinWidth = 210;
+
+function Library:RefreshKeybindMenu()
+    local Frame = Library.KeybindFrame;
+    if not Frame then return end;
+
+    local Y, X, Active, Total = 0, 0, 0, 0;
+
+    for _, Picker in next, Library.KeyPickers do
+        local Label = Picker.MenuLabel;
+        if Label and not Picker.NoUI then
+            local State = Picker:GetState();
+            local Unbound = Picker.Value == 'None' or Picker.Value == nil;
+            local Show = not (Library.KeybindOnlyActive and not State) and not (Library.KeybindHideUnbound and Unbound);
+
+            Total = Total + 1;
+            if State then Active = Active + 1 end;
+
+            Label.LayoutOrder = State and 0 or 1;
+            Label.Visible = Show;
+
+            if Show then
+                Y = Y + 18;
+                if Label.TextBounds.X > X then X = Label.TextBounds.X end;
+            end;
+        end;
+    end;
+
+    if Library.KeybindTitle then
+        Library.KeybindTitle.Text = string.format('Keybinds (%d/%d)', Active, Total);
+    end;
+
+    Frame.Size = UDim2.new(0, math.max(X + 10, Library.KeybindMenuMinWidth), 0, Y + 23);
+end;
+
+function Library:SetKeybindMenuVisible(Bool)
+    if Library.KeybindFrame then
+        Library.KeybindFrame.Visible = Bool and true or false;
+        if Bool then Library:RefreshKeybindMenu() end;
+    end;
+end;
+
+function Library:SetKeybindMenuOnlyActive(Bool)
+    Library.KeybindOnlyActive = Bool and true or false;
+    Library:RefreshKeybindMenu();
+end;
+
+function Library:SetKeybindMenuHideUnbound(Bool)
+    Library.KeybindHideUnbound = Bool and true or false;
+    Library:RefreshKeybindMenu();
+end;
+
+function Library:AddKeybindMenuControls(Groupbox)
+    Groupbox:AddToggle('KeybindMenu_Visible', {
+        Text = 'Keybind menu';
+        Default = Library.KeybindFrame and Library.KeybindFrame.Visible or false;
+        Callback = function(Value) Library:SetKeybindMenuVisible(Value) end;
+    });
+    Groupbox:AddToggle('KeybindMenu_OnlyActive', {
+        Text = 'Only show active';
+        Default = Library.KeybindOnlyActive;
+        Callback = function(Value) Library:SetKeybindMenuOnlyActive(Value) end;
+    });
+    Groupbox:AddToggle('KeybindMenu_HideUnbound', {
+        Text = 'Hide unbound';
+        Default = Library.KeybindHideUnbound;
+        Callback = function(Value) Library:SetKeybindMenuHideUnbound(Value) end;
+    });
+end;
+
+task.spawn(function()
+    while ScreenGui.Parent do
+        task.wait(0.1);
+        local Frame = Library.KeybindFrame;
+        if Frame and Frame.Visible then
+            for _, Picker in next, Library.KeyPickers do
+                if Picker.MenuLabel and not Picker.NoUI and Picker.LastState ~= nil and Picker:GetState() ~= Picker.LastState then
+                    Picker:Update();
+                end;
+            end;
+        end;
+    end;
+end);
 
 function Library:SetWatermarkVisibility(Bool)
     Library.Watermark.Visible = Bool;
@@ -4146,7 +4160,7 @@ function Library:SetWatermark(Text)
 end;
 
 function Library:Notify(Text, Time, Position)
-    -- allow Library:Notify('text', 'topright') without a duration
+
     if type(Time) == 'string' and Position == nil and NormalizeNotifyPosition(Time) then
         Position = Time;
         Time = nil;
@@ -4304,7 +4318,6 @@ function Library:CreateWindow(...)
         Parent = ScreenGui;
     });
 
-    -- everything inside this frame is affected by the color transparency system
     Library.WindowOuter = Outer;
 
     if Library.IsMobile then
@@ -4388,7 +4401,6 @@ function Library:CreateWindow(...)
         BackgroundColor3 = 'BackgroundColor';
     });
 
-    -- optional picture behind everything (visible through the transparent slots)
     local BackgroundImage = Library:Create('ImageLabel', {
         BackgroundTransparency = 1;
         BorderSizePixel = 0;
@@ -4424,7 +4436,6 @@ function Library:CreateWindow(...)
         ZIndex = 2;
         Parent = MainSectionInner;
     });
-    
 
     Library:AddToRegistry(TabContainer, {
         BackgroundColor3 = 'PanelColor';
@@ -4679,7 +4690,6 @@ function Library:CreateWindow(...)
             Parent = TabButton;
         });
 
-        -- hidden via Visible (not transparency) so it doesn't fight the color transparency system
         local Blocker = Library:Create('Frame', {
             BackgroundColor3 = Library.MainColor;
             BorderSizePixel = 0;
@@ -4767,7 +4777,6 @@ function Library:CreateWindow(...)
             TabFrame.Visible = true;
             Library:Tween(TabFrame, 0.4, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quart);
 
-            -- groupboxes and tabboxes pop in one after another
             for _, Side in next, { LeftSide, RightSide } do
                 local Order = 0;
                 for _, Box in next, Side:GetChildren() do
@@ -4819,7 +4828,7 @@ function Library:CreateWindow(...)
             local BoxInner = Library:Create('Frame', {
                 BackgroundColor3 = Library.BackgroundColor;
                 BorderColor3 = Color3.new(0, 0, 0);
-                -- BorderMode = Enum.BorderMode.Inset;
+
                 Size = UDim2.new(1, -2, 1, -2);
                 Position = UDim2.new(0, 1, 0, 1);
                 ZIndex = 4;
@@ -4922,7 +4931,7 @@ function Library:CreateWindow(...)
             local BoxInner = Library:Create('Frame', {
                 BackgroundColor3 = Library.BackgroundColor;
                 BorderColor3 = Color3.new(0, 0, 0);
-                -- BorderMode = Enum.BorderMode.Inset;
+
                 Size = UDim2.new(1, -2, 1, -2);
                 Position = UDim2.new(0, 1, 0, 1);
                 ZIndex = 4;
@@ -4959,7 +4968,7 @@ function Library:CreateWindow(...)
                 SortOrder = Enum.SortOrder.LayoutOrder;
                 Parent = TabboxButtons;
             });
-            
+
             function Tabbox:AddTab(Name)
                 local Tab = {};
                 Tab.WindowTab = OwnerTab;
@@ -5088,7 +5097,6 @@ function Library:CreateWindow(...)
                 Tab:AddBlank(3);
                 Tab:Resize();
 
-                -- Show first tab (number is 2 cus of the UIListLayout that also sits in that instance)
                 if #TabboxButtons:GetChildren() == 2 then
                     Tab:Show();
                 end;
@@ -5115,7 +5123,6 @@ function Library:CreateWindow(...)
             end;
         end);
 
-        -- This was the first tab added, so we show it by default.
         if #TabContainer:GetChildren() == 1 then
             Tab:ShowTab();
         end;
@@ -5148,21 +5155,19 @@ function Library:CreateWindow(...)
         Library.IsOpen = Toggled;
         ModalElement.Modal = Toggled;
 
-        -- settings context menus live outside of the window, so close them with it
         if not Toggled then
             Library:CloseSettingsMenus();
         end;
 
         if Toggled then
-            -- A bit scuffed, but if we're going from not toggled -> toggled we want to show the frame immediately so that the fade is visible.
+
             Outer.Visible = true;
             Library:PopIn(Outer, 0.94, 0.25);
         end;
 
-        -- [TOUCH] the fake triangle cursor is only for mouse devices
         if Toggled and (InputService.MouseEnabled or not InputService.TouchEnabled) then
             task.spawn(function()
-                -- TODO: add cursor fade?
+
                 local State = InputService.MouseIconEnabled;
 
                 local Cursor = Drawing.new('Triangle');
@@ -5252,7 +5257,6 @@ function Library:CreateWindow(...)
         end
     end))
 
-    -- [TOUCH] on-screen button to open/close the menu (no RightShift on mobile)
     if InputService.TouchEnabled and Config.MobileButton ~= false then
         local MenuBtn = Library:Create('TextButton', {
             AnchorPoint = Vector2.new(1, 0);
@@ -5299,9 +5303,7 @@ end;
 
 Players.PlayerAdded:Connect(OnPlayerChange);
 Players.PlayerRemoving:Connect(OnPlayerChange);
--- ==================================================================
--- 3D lyrics. One global table, no top level locals.
--- ==================================================================
+
 RawrLyrics = {
     Running = false, Ctx = nil, Groups = {}, Pool = {}, Glyphs = {}, Accents = {},
     Rows = {}, Connections = {}, Turn = 0,
@@ -5315,7 +5317,6 @@ RawrLyrics = {
 }
 for key, value in pairs(RawrLyrics.Defaults) do RawrLyrics.Options[key] = value end
 
--- 5x5 pixel font, one number (0-31) per row, top to bottom
 for char, rows in ("A:14,17,31,17,17 B:30,17,30,17,30 C:15,16,16,16,15 D:30,17,17,17,30 E:31,16,30,16,31 "
     .. "F:31,16,30,16,16 G:15,16,19,17,15 H:17,17,31,17,17 I:31,4,4,4,31 J:7,2,2,18,12 K:17,18,28,18,17 "
     .. "L:16,16,16,16,31 M:17,27,21,17,17 N:17,25,21,19,17 O:14,17,17,17,14 P:30,17,30,16,16 "
@@ -5328,7 +5329,6 @@ for char, rows in ("A:14,17,31,17,17 B:30,17,30,17,30 C:15,16,16,16,15 D:30,17,1
     for value in rows:gmatch("%d+") do table.insert(RawrLyrics.Glyphs[char], tonumber(value)) end
 end
 
--- Cyrillic and Greek letters that have no Latin look-alike
 for char, rows in ("1:31,16,30,17,30 2:31,16,16,16,16 3:14,10,10,31,17 4:21,21,14,21,21 5:30,1,6,1,30 "
     .. "6:17,19,21,25,17 7:15,9,9,9,17 8:31,17,17,17,17 9:14,21,21,14,4 a:17,17,17,31,1 b:17,17,15,1,1 "
     .. "c:21,21,21,21,31 d:21,21,21,31,1 e:24,8,14,9,14 f:17,17,25,21,25 g:16,16,30,17,30 h:30,1,7,1,30 "
@@ -5338,7 +5338,6 @@ for char, rows in ("1:31,16,30,17,30 2:31,16,16,16,16 3:14,10,10,31,17 4:21,21,1
     for value in rows:gmatch("%d+") do table.insert(RawrLyrics.Glyphs["#" .. char], tonumber(value)) end
 end
 
--- other scripts: every listed character is drawn with the glyph named in front of it
 RawrLyrics.Alphabet = {}
 for glyph, list in pairs({
     A = "АаΑα", B = "ВвΒβ", E = "ЕеЀΕε", K = "КкΚκ", M = "МмΜ", H = "НнΗη", O = "ОоΟοσς", P = "РрΡρ", C = "СсЄє",
@@ -5362,7 +5361,6 @@ for _, code in utf8.codes("όΌ") do RawrLyrics.Alphabet[code] = { "O", "acute" 
 for _, code in utf8.codes("ύΰΎϋ") do RawrLyrics.Alphabet[code] = { "Y", "acute" } end
 for _, code in utf8.codes("ώΏ") do RawrLyrics.Alphabet[code] = { "#q", "acute" } end
 
--- accented letters are drawn as the base letter plus a mark brick (Spanish, French, German...)
 for base, list in pairs({
     A = "ÀÁÂÃÄÅàáâãäåĄąĂăĀāẠạẢảẤấẦầẨẩẪẫẬậẮắẰằẲẳẴẵẶặ", C = "ÇçĆćČč", D = "ĎďĐđ",
     E = "ÈÉÊËèéêëĘęĚěĒēẸẹẺẻẼẽẾếỀềỂểỄễỆệ", G = "Ğğ", I = "ÌÍÎÏìíîïİıỈỉỊị", N = "ÑñŃńŇň",
@@ -5375,8 +5373,6 @@ for base, list in pairs({
     end
 end
 
--- text -> list of {glyph, mark}. Returns nil when a character cannot be drawn with bricks
--- (Chinese, Japanese, Korean, Arabic, Thai...): those words become a 3D plaque instead.
 function RawrLyrics.Letters(text)
     if not utf8.len(text) then return nil end
     text = text:gsub("’", "'"):gsub("‘", "'"):gsub("“", "'"):gsub("”", "'"):gsub("—", "-"):gsub("–", "-"):gsub("…", "...")
@@ -5392,9 +5388,9 @@ function RawrLyrics.Letters(text)
             local char = string.char(code):upper()
             if char ~= "^" and char ~= "~" and RawrLyrics.Glyphs[char] then table.insert(out, { char }) end
         elseif code >= 0x2000 and code <= 0x206F or code == 0xA0 or code == 0x266A or code == 0x266B then
-            -- spaces and punctuation without a glyph are skipped
+
         elseif code >= 0x300 and code <= 0x36F then
-            -- combining marks are skipped
+
         else
             return nil
         end
@@ -5402,8 +5398,6 @@ function RawrLyrics.Letters(text)
     return out
 end
 
--- Every other script (Chinese, Japanese, Korean, Arabic, Hebrew, Thai, Hindi...) is drawn from the
--- GNU Unifont bitmap font (16 pixel rows). It is downloaded once and cached next to the Spotify files.
 RawrLyrics.Font = { Data = nil, Cache = {}, State = "idle" }
 RawrLyrics.FontUrls = {
     "https://raw.githubusercontent.com/libsdl-org/SDL/33dadbf137a09e19328e5b6800235d49f673d315/test/unifont-13.0.06.hex",
@@ -5451,7 +5445,6 @@ function RawrLyrics.LoadFont()
     end)
 end
 
--- {Cols = 8 or 16, Rows = {16 numbers}} for one character, or nil
 function RawrLyrics.Bitmap(code)
     local font = RawrLyrics.Font
     local cached = font.Cache[code]
@@ -5468,13 +5461,12 @@ function RawrLyrics.Bitmap(code)
     return glyph
 end
 
--- a word as a list of bitmaps; nil while the font is still downloading or when a character is missing
 function RawrLyrics.BitmapWord(text)
     if not utf8.len(text) then return nil end
     local out, right = {}, 0
     for _, code in utf8.codes(text) do
         if (code >= 0x300 and code <= 0x36F) or (code >= 0x200B and code <= 0x200F) or code == 0xFE0F or code == 0xA0 then
-            -- invisible
+
         else
             local glyph = RawrLyrics.Bitmap(code)
             if not glyph then return nil end
@@ -5484,13 +5476,12 @@ function RawrLyrics.BitmapWord(text)
     end
     if #out == 0 then return nil end
     if right * 2 > #out then
-        -- right-to-left scripts read from the right
+
         for i = 1, #out // 2 do out[i], out[#out - i + 1] = out[#out - i + 1], out[i] end
     end
     return out
 end
 
--- width, in pixel-font cells, of a word drawn as a plaque
 function RawrLyrics.PlaqueWidth(text)
     local width = 0
     for _, code in utf8.codes(text) do
@@ -5517,7 +5508,6 @@ function RawrLyrics.Params()
     return params
 end
 
--- characters never count as floor; this list is rebuilt every couple of seconds, not every frame
 function RawrLyrics.IgnoreList()
     local now = os.clock()
     if RawrLyrics.IgnoreAt and now - RawrLyrics.IgnoreAt < 2 then return RawrLyrics.Ignore end
@@ -5530,11 +5520,10 @@ function RawrLyrics.IgnoreList()
     return ignore
 end
 
--- height of the solid floor under a point (ignores characters and invisible parts)
 function RawrLyrics.Ground(point, fallback)
     local cache = RawrLyrics.GroundCache
     local now = os.clock()
-    -- same spot (within a couple of studs) and recent: reuse the last answer
+
     if cache and now - cache.At < 0.2 and (cache.X - point.X) ^ 2 + (cache.Z - point.Z) ^ 2 < 4 then
         return cache.Height
     end
@@ -5561,7 +5550,6 @@ function RawrLyrics.Ground(point, fallback)
     return height
 end
 
--- in front of the player, turned at most 45 degrees to either side (one answer per angle per frame)
 function RawrLyrics.Anchor(camera, angle)
     local frame = RawrLyrics.FrameId or 0
     local memo = RawrLyrics.AnchorMemo
@@ -5631,7 +5619,6 @@ function RawrLyrics.Clear()
     RawrLyrics.Groups = {}
 end
 
--- retire the oldest groups, keeping the newest "keep" standing
 function RawrLyrics.Retire(keep)
     local live = 0
     for i = #RawrLyrics.Groups, 1, -1 do
@@ -5643,7 +5630,6 @@ function RawrLyrics.Retire(keep)
     end
 end
 
--- break words into rows, then screens of two rows
 function RawrLyrics.Screens(words, limit)
     local screens, rows, row, length = {}, {}, {}, 0
     for index, word in ipairs(words) do
@@ -5680,7 +5666,6 @@ function RawrLyrics.BuildBricks(rows, camera)
     local angle = RawrLyrics.NextAngle()
     local anchor = RawrLyrics.Anchor(camera, angle)
 
-    -- measure first so words with unknown alphabets can fall back to text
     local prepared, widest = {}, 1
     for _, row in ipairs(rows) do
         local entry = { Width = 0 }
@@ -5709,7 +5694,7 @@ function RawrLyrics.BuildBricks(rows, camera)
 
     local group = { Items = {}, Born = os.clock(), Angle = angle }
     for rowIndex, row in ipairs(prepared) do
-        -- "front" of the anchor faces away from the player, so screen right is local +X
+
         local x = -(row.Width - 6) * unit / 2
         for _, word in ipairs(row) do
             local count = 0
@@ -5793,7 +5778,7 @@ function RawrLyrics.BuildBricks(rows, camera)
                         local bits = rows[r]
                         for column = 0, cols - 1 do
                             if not (used[r] and used[r][column]) and bit32.btest(bits, bit32.lshift(1, cols - 1 - column)) then
-                                -- widest run on this row, then as many rows below with the same run
+
                                 local length = 1
                                 while column + length < cols and not (used[r] and used[r][column + length])
                                     and bit32.btest(bits, bit32.lshift(1, cols - 1 - column - length)) do
@@ -5955,7 +5940,6 @@ function RawrLyrics.BuildText(rows, camera)
     table.insert(RawrLyrics.Groups, group)
 end
 
--- every message and lyric goes through here so the chosen style is always used
 function RawrLyrics.Show(rows, camera)
     local options = RawrLyrics.Options
     RawrLyrics.Retire(0)
@@ -5963,7 +5947,6 @@ function RawrLyrics.Show(rows, camera)
     RawrLyrics.BuildText(rows, camera)
 end
 
--- how a brick arrives (offset from its place, shrinking to zero as t goes 0 -> 1) and how it idles
 function RawrLyrics.Entrance(brick, t, origin, here)
     local options = RawrLyrics.Options
     local e = (1 - t) ^ 3
@@ -6030,7 +6013,6 @@ function RawrLyrics.Animate(group, camera, ms)
         return true
     end
 
-    -- bricks follow the player; a finished verse flies back into them
     local anchor, origin = RawrLyrics.Anchor(camera, group.Angle)
     group.Height = group.Height and group.Height + (anchor.Y - group.Height) * 0.2 or anchor.Y
     anchor += Vector3.new(0, group.Height - anchor.Y, 0)
@@ -6038,12 +6020,10 @@ function RawrLyrics.Animate(group, camera, ms)
     local options = RawrLyrics.Options
     local now = os.clock()
 
-    -- colours do not depend on the brick, so ask once per frame instead of once per brick
     local plain, strong = RawrLyrics.ColorFor(false), RawrLyrics.ColorFor(true)
     local recolored = group.LastPlain ~= plain or group.LastStrong ~= strong
     group.LastPlain, group.LastStrong = plain, strong
 
-    -- nothing to recompute: every brick has arrived, nothing idles or glows and the anchor has not moved
     local still = pull == 0 and options.Idle == "None" and options.Layout ~= "Orbit"
     local last = group.LastAnchor
     local moved = not last or (last.Position - anchor.Position).Magnitude > 0.005
@@ -6090,7 +6070,7 @@ function RawrLyrics.Animate(group, camera, ms)
             frame += RawrLyrics.Entrance(brick, t, origin, (anchor * brick.Target).Position)
         end
         if brick.Pop then
-            -- the word being sung steps toward you and glows
+
             local glow = group.Retired and 0 or math.clamp(1 - (ms - brick.WordTime) / 700, 0, 1)
             if ms < brick.WordTime then glow = 0 end
             if glow > 0 or brick.Glow then
@@ -6142,7 +6122,6 @@ function RawrLyrics.Words(line, finish)
     return words
 end
 
--- steady song clock: small corrections from polling never move it backwards (stops flicker)
 function RawrLyrics.Clock(track, dt)
     local reported = track.Progress
     if track.IsPlaying then reported = math.min(reported + (tick() - track.UpdatedAt) * 1000, track.Duration) end
@@ -6192,7 +6171,7 @@ function RawrLyrics.Update(dt)
     if not track then
         status = "No song playing"
     elseif not cached then
-        -- short delay so cached songs never flash a loading message
+
         if os.clock() - RawrLyrics.Changed > 0.5 then status = "Loading lyrics..." end
     elseif cached.Instrumental then
         status = "Instrumental"
@@ -6228,7 +6207,7 @@ function RawrLyrics.Update(dt)
             index = i
         end
         local line = index and lines[index]
-        -- ignore tiny backward jumps
+
         if line and RawrLyrics.Key ~= line then
             RawrLyrics.Key = line
             local finish = lines[index + 1] and lines[index + 1].Time or line.Time + 5000
@@ -6245,7 +6224,7 @@ function RawrLyrics.Update(dt)
 
     for i = #RawrLyrics.Groups, 1, -1 do
         local group = RawrLyrics.Groups[i]
-        -- anything already on screen after a rebuild or message finishes its entrance
+
         if not RawrLyrics.Animate(group, camera, status and ms + (os.clock() - group.Born) * 1000 or ms) then
             RawrLyrics.Free(group)
             table.remove(RawrLyrics.Groups, i)
@@ -6328,7 +6307,6 @@ function RawrLyrics.Button(text, callback, when)
     RawrLyrics.Ctx.Connect(frame.MouseButton1Click, callback)
 end
 
--- left click: next, right click: previous
 function RawrLyrics.Choice(name, key, choices, when)
     local value
     local function Index()
@@ -6348,7 +6326,6 @@ function RawrLyrics.Choice(name, key, choices, when)
     RawrLyrics.Ctx.Connect(frame.MouseButton2Click, function() Cycle(-1) end)
 end
 
--- draggable bar; "set" receives 0..1
 function RawrLyrics.Bar(parent, y, set, done)
     local ctx, input = RawrLyrics.Ctx, game:GetService("UserInputService")
     local bar = ctx.New("TextButton", {
@@ -6429,7 +6406,6 @@ function RawrLyrics.Setup(ctx)
     local function Text() return RawrLyrics.Options.Look == "Text" end
     local function Placed() return Bricks() or (Text() and RawrLyrics.Options.Mode == "World") end
 
-    -- the on/off switch is never saved, so 3D lyrics always start off
     local state
     local toggle = RawrLyrics.Frame(22, nil, function()
         state.Text = RawrLyrics.Running and "ON" or "OFF"
@@ -6484,12 +6460,11 @@ function Library:CreateSpotifyPlayer()
     local CacheFolder   = SpotifyFolder .. "/Cache"
     local TokenPath     = (Library.Directory or "spotifyforRawr") .. "/token.txt"
     local PlaceholderImage = "rbxasset://textures/ui/GuiImagePlaceholder.png"
-    local PollInterval  = 2      -- seconds between polls while playing
-    local IdleInterval  = 5      -- seconds while paused / hidden
+    local PollInterval  = 2
+    local IdleInterval  = 5
 
     local LyricsFolder = SpotifyFolder .. "/Lyrics"
 
-    -- creates every level of a path; never errors
     local function EnsureFolder(path)
         local built
         for part in path:gmatch("[^/\\]+") do
@@ -6728,7 +6703,7 @@ function Library:CreateSpotifyPlayer()
                 if Destroyed then return nil end
                 local data = Download(url)
                 if data then
-                    -- a getcustomasset failure won't fix itself by downloading again
+
                     return Save(key .. Extension(data), data)
                 end
                 if attempt < 3 then task.wait(0.5 * attempt) end
@@ -6754,7 +6729,7 @@ function Library:CreateSpotifyPlayer()
                     end
                     if asset and waiting and not Destroyed then
                         for label in pairs(waiting) do
-                            -- skip labels that were reused for another picture
+
                             if Images.Bound[label] == url then
                                 pcall(function() label.Image = asset end)
                             end
@@ -6765,7 +6740,6 @@ function Library:CreateSpotifyPlayer()
             end
         end
 
-        -- shows the placeholder at once and swaps the picture in when ready
         function SetImage(label, url, priority)
             if Destroyed or not label then return end
             Images.Bound[label] = url
@@ -6789,7 +6763,6 @@ function Library:CreateSpotifyPlayer()
             Pump()
         end
 
-        -- Spotify lists images largest first and may return only one
         function PickImage(images, preferred)
             if type(images) ~= "table" then return nil end
             for i = preferred, 1, -1 do
@@ -7165,7 +7138,7 @@ function Library:CreateSpotifyPlayer()
                             offset = { uri = t.Uri },
                             position_ms = 0,
                         })
-                        -- manually queued songs are not part of the context
+
                         if not played then PlayUri(t.Uri) end
                     else
                         PlayUri(t.Uri)
@@ -7487,7 +7460,6 @@ function Library:CreateSpotifyPlayer()
         end
     end)
 
--- recents tab
     Items["RecentScroll"] = New("ScrollingFrame", {
         Name="\0", Parent=Items["LyricsFrame"],
         Position=UDim2.new(0,8,0,24),
@@ -7572,7 +7544,7 @@ function Library:CreateSpotifyPlayer()
             Tween(Row.Frame, { BackgroundTransparency = 1 }, TweenInfo.new(0.1))
         end)
         Connect(Row.Button.MouseButton1Click, function()
-            -- [TOUCH] releasing a long-press must not also play the track
+
             if Library.LongPressActive then return end
             if not Row.Frame.Visible or not Row.Track then return end
             PlayUri(Row.Track.Uri)
@@ -7583,7 +7555,7 @@ function Library:CreateSpotifyPlayer()
             local mouse = UserInputService:GetMouseLocation()
             ShowContextMenu(Row.Track, mouse.X, mouse.Y)
         end)
-        -- [TOUCH] long press = right click
+
         Library:OnLongPress(Row.Button, function()
             if not Row.Frame.Visible or not Row.Track then return end
             local mouse = UserInputService:GetMouseLocation()
@@ -7698,7 +7670,7 @@ function Library:CreateSpotifyPlayer()
                     rest = after
                 end
                 local text = Trim((rest:gsub("<%d+:%d+[%.%d]*>", "")))
-                -- skip empty lines and the credit lines some providers add
+
                 local credit = text:find("作词") or text:find("作曲") or text:find("编曲") or text:find("制作人")
                 if text ~= "" and not credit then
                     for _, ms in ipairs(stamps) do
@@ -7754,7 +7726,6 @@ function Library:CreateSpotifyPlayer()
             return a ~= "" and b ~= "" and (a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil)
         end
 
-        -- guards against a provider returning a different song
         local function IsMatch(q, title, durationMs)
             local a, b = Simplify(q.Title), Simplify(title)
             local hasNames = a ~= "" and b ~= ""
@@ -7871,7 +7842,6 @@ function Library:CreateSpotifyPlayer()
             return nil, reached
         end
 
-        -- word-by-word providers
         local function WordResult(lines)
             if #lines == 0 then return nil end
             table.sort(lines, function(a, b) return a.Time < b.Time end)
@@ -7909,7 +7879,7 @@ function Library:CreateSpotifyPlayer()
                     end
                     return WordResult(lines), true
                 end
-                -- a mirror that answered is enough, only try the next one if it was down
+
                 if reached then return nil, true end
             end
             return nil, false
@@ -7936,7 +7906,7 @@ function Library:CreateSpotifyPlayer()
                         local start, body = raw:match("^%[(%d+),%d+%](.*)$")
                         if start then
                             local words, text = {}, ""
-                            -- format: (start,duration,0)word(start,duration,0)word
+
                             local marked = body .. "(0,0,0)"
                             local position, time = 1, nil
                             while true do
@@ -7992,7 +7962,6 @@ function Library:CreateSpotifyPlayer()
 
         local Providers = { FromLyricsPlus, FromNeteaseWords, FromLrclib, FromNetease, FromKugou, FromQQ, FromLyricsOvh, FromLyrist }
 
-        -- returns result, anyProviderAnswered. Synced lyrics beat plain ones.
         function GetLyrics(track, stillWanted)
             if not Request then return nil, false end
             if track.Title == "Unknown track" or track.Artist == "Unknown artist" then return nil, true end
@@ -8045,7 +8014,6 @@ function Library:CreateSpotifyPlayer()
         end
     end
 
-    -- one label per synced line, so only two labels change per highlight
     local function ShowLyricsMessage(text)
         CurrentLyrics = {}
         CurrentLyricsSynced = false
@@ -8113,7 +8081,7 @@ function Library:CreateSpotifyPlayer()
                 high = mid - 1
             end
         end
-        -- word by word: sung words in the accent color, the rest stay normal
+
         local current, label = CurrentLyrics[index], Lyr.Pool[index]
         if current.Words and label then
             local function Escape(value)
@@ -8212,7 +8180,6 @@ function Library:CreateSpotifyPlayer()
         end)
     end
 
-    -- run on every track change so an old request never blocks a new one
     local function ResetLyrics()
         LyricsRequestId = LyricsRequestId + 1
         Lyr.ShownFor, Lyr.LoadingFor, CurrentLyricsLoading = nil, nil, false
@@ -8347,7 +8314,6 @@ function Library:CreateSpotifyPlayer()
         return RefreshAccessToken()
     end
 
-    -- returns data (or true for empty replies), statusCode
     function MakeRequest(url, method, retryOnAuth, body)
         if Destroyed or not Request then return nil, 0 end
         if os.clock() < Net.RateUntil then return nil, 429 end
@@ -8355,7 +8321,7 @@ function Library:CreateSpotifyPlayer()
         method = method or "GET"
         local reqBody = body
         if type(body) == "table" then
-            -- an empty Lua table encodes as "[]", which is not a JSON object
+
             if next(body) == nil then
                 reqBody = "{}"
             else
@@ -8395,7 +8361,7 @@ function Library:CreateSpotifyPlayer()
         album = album or t.album or {}
         local artists = {}
         for _, a in ipairs(t.artists or {}) do table.insert(artists, a.name) end
-        -- podcast episodes carry their art on the item or the show
+
         local images = album.images or t.images or (t.show and t.show.images)
         return {
             Title = t.name or "Unknown track",
@@ -8409,13 +8375,12 @@ function Library:CreateSpotifyPlayer()
         }
     end
 
-    -- returns track, state ("ok" | "none" | "error"), statusCode
     local function GetCurrentTrack()
         local d, status = MakeRequest("me/player?additional_types=track,episode")
         if d == true then return nil, "none", status end
         if type(d) ~= "table" then return nil, "error", status end
         if type(d.item) ~= "table" then
-            -- adverts and track changes can briefly report no item
+
             return nil, d.is_playing == true and "error" or "none", status
         end
         local track = ToTrack(d.item, nil, 2)
@@ -8431,7 +8396,6 @@ function Library:CreateSpotifyPlayer()
         return track, "ok", status
     end
 
-    -- returns nil on failure so the old queue stays on screen
     local function GetQueue()
         local d = MakeRequest("me/player/queue")
         if type(d) ~= "table" or type(d.queue) ~= "table" then return nil end
@@ -8741,7 +8705,7 @@ function Library:CreateSpotifyPlayer()
             end
         end
     end
-    
+
     local function RunSearch(query)
         local trimmed = (query or ""):gsub("^%s*(.-)%s*$", "%1")
         SearchAlbumBrowse = nil
@@ -8920,7 +8884,7 @@ function Library:CreateSpotifyPlayer()
         if Destroyed then return false end
 
         if state == "error" then
-            -- keep what is on screen through hiccups and rate limits
+
             if status == 401 then
                 SetDisplay(nil, "Invalid token in " .. TokenPath)
             elseif not CurrentTrack then
@@ -8930,7 +8894,7 @@ function Library:CreateSpotifyPlayer()
         end
 
         if track then
-            -- don't let a stale reply undo a click that was just made
+
             if os.clock() < Net.PlayLockUntil then track.IsPlaying = LastKnownPlaying end
             if os.clock() < Net.SeekLockUntil and CurrentTrack and CurrentTrack.TrackId == track.TrackId then
                 track.Progress, track.UpdatedAt = CurrentTrack.Progress, CurrentTrack.UpdatedAt
@@ -8939,7 +8903,6 @@ function Library:CreateSpotifyPlayer()
         SetDisplay(track, "Nothing is currently playing")
         if not track then return false end
 
-        -- the queue is only fetched when visible and possibly changed
         if IsExpanded and SidebarTab == "queue" then
             local key = track.TrackId .. tostring(track.Shuffle)
             if key ~= Net.QueueKey or os.clock() - Net.QueueAt > 8 then
@@ -8953,7 +8916,6 @@ function Library:CreateSpotifyPlayer()
         return true
     end
 
-    -- one refresh at a time; extra calls schedule a single follow-up
     function Spotify:Refresh()
         if Destroyed then return false end
         if Net.Refreshing then
@@ -8973,7 +8935,7 @@ function Library:CreateSpotifyPlayer()
 
     for i, btn in ResultButtons do
         Connect(btn.Button.MouseButton1Click, function()
-            -- [TOUCH] releasing a long-press must not also trigger the click
+
             if Library.LongPressActive then return end
             local r = SearchResults[i]
             if not r then return end
@@ -9035,7 +8997,6 @@ function Library:CreateSpotifyPlayer()
             ShowContextMenu(r, mouse.X, mouse.Y)
         end)
 
-        -- [TOUCH] long press = right click
         Library:OnLongPress(btn.Button, function()
             local r = SearchResults[i]
             if not r or r.IsBack then return end
@@ -9159,7 +9120,6 @@ function Library:CreateSpotifyPlayer()
         end
     end
 
-    -- [TOUCH] volume slider: accept taps/drags from a finger too
     Connect(Items["VolumeHitbox"].InputBegan, function(input)
         if not IsClick(input) then return end
         VolumeDragging = true
@@ -9221,14 +9181,13 @@ function Library:CreateSpotifyPlayer()
         return not Destroyed and Library and Items["SpotifyPlayer"] and Items["SpotifyPlayer"].Parent
     end
 
-    -- polling: faster while playing, slower while paused or hidden
     task.spawn(function()
         while Alive() do
             if not SkippingTo then Spotify:Refresh() end
             local started = os.clock()
             while Alive() do
                 local delay = (IsVisible and LastKnownPlaying) and PollInterval or IdleInterval
-                -- check again right as the current song ends
+
                 if CurrentTrack and CurrentTrack.IsPlaying then
                     local left = (CurrentTrack.Duration - CurrentTrack.Progress) / 1000
                     if left > 0 then delay = math.clamp(left + 0.3, 0.5, delay) end
@@ -9239,7 +9198,6 @@ function Library:CreateSpotifyPlayer()
         end
     end)
 
-    -- progress bar and lyric highlight
     task.spawn(function()
         while Alive() do
             local ok, err = pcall(function()
@@ -9264,7 +9222,7 @@ function Library:CreateSpotifyPlayer()
         if Destroyed or not IsVisible then return end
         local cover = Items["Cover"]
         if not cover or not cover.Parent then return end
-        local target = (CurrentTrack and LastKnownPlaying) and 27 or 0 -- degrees per second
+        local target = (CurrentTrack and LastKnownPlaying) and 27 or 0
         CoverSpeed += (target - CoverSpeed) * math.min(dt * 2, 1)
         if target == 0 and CoverSpeed < 0.2 then CoverSpeed = 0 end
         if CoverSpeed > 0 then
