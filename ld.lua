@@ -13191,6 +13191,14 @@ Toggles.WatermarkVisible:OnChanged(function(v)
     Library:SetWatermarkVisibility(v)
 end)
 
+_96:AddToggle('KeybindMenu', {
+    Text = 'Keybind menu',
+    Default = false,
+    Callback = function(Value)
+        Library:SetKeybindMenuVisible(Value)
+    end
+})
+
 AUTOLOAD_RELAY = "https://ur-4.vercel.app/api"
 
 autoloadtoggle = _96:AddToggle('AutoloadScript', {
