@@ -2783,6 +2783,229 @@ do
         return Button;
     end;
 
+    function Funcs:AddESPPreview(Idx, Info)
+        Info = Info or {};
+
+        local Groupbox = self;
+        local Container = Groupbox.Container;
+        local Height = Info.Height or 210;
+
+        local Preview = { Type = 'ESPPreview'; State = {}; };
+
+        Groupbox:AddBlank(2);
+
+        local Outer = Library:Create('Frame', {
+            BackgroundColor3 = Color3.new(0, 0, 0);
+            BorderColor3 = Color3.new(0, 0, 0);
+            Size = UDim2.new(1, -4, 0, Height);
+            ZIndex = 5;
+            Parent = Container;
+        });
+
+        local Inner = Library:Create('Frame', {
+            BackgroundColor3 = Library.MainColor;
+            BorderColor3 = Library.OutlineColor;
+            BorderMode = Enum.BorderMode.Inset;
+            ClipsDescendants = true;
+            Size = UDim2.new(1, 0, 1, 0);
+            ZIndex = 6;
+            Parent = Outer;
+        });
+
+        Library:AddToRegistry(Outer, { BorderColor3 = 'Black'; });
+        Library:AddToRegistry(Inner, { BackgroundColor3 = 'MainColor'; BorderColor3 = 'OutlineColor'; });
+
+        local BW, BH = 76, 136;
+        local Stage = Library:Create('Frame', {
+            AnchorPoint = Vector2.new(0.5, 0.5);
+            BackgroundTransparency = 1;
+            Position = UDim2.new(0.5, 0, 0.5, 4);
+            Size = UDim2.fromOffset(BW, BH);
+            ZIndex = 7;
+            Parent = Inner;
+        });
+
+        local function Rect(Parent, X, Y, W, H, Color, Z)
+            return Library:Create('Frame', {
+                BackgroundColor3 = Color;
+                BorderSizePixel = 0;
+                Position = UDim2.fromOffset(X, Y);
+                Size = UDim2.fromOffset(W, H);
+                ZIndex = Z or 8;
+                Parent = Parent;
+            });
+        end;
+
+        local Body = {};
+        local BodyColor = Color3.fromRGB(70, 70, 76);
+        local Head = Rect(Stage, 30, 14, 16, 16, BodyColor);
+        Library:Create('UICorner', { CornerRadius = UDim.new(1, 0); Parent = Head; });
+        Body[1] = Head;
+        Body[2] = Rect(Stage, 24, 32, 28, 44, BodyColor);
+        Body[3] = Rect(Stage, 12, 32, 10, 40, BodyColor);
+        Body[4] = Rect(Stage, 54, 32, 10, 40, BodyColor);
+        Body[5] = Rect(Stage, 24, 78, 13, 44, BodyColor);
+        Body[6] = Rect(Stage, 39, 78, 13, 44, BodyColor);
+
+        local Lines = {};
+        local function Line(X, Y, W, H)
+            local F = Rect(Stage, X, Y, W, H, Color3.new(1, 1, 1), 10);
+            F.Visible = false;
+            Lines[#Lines + 1] = F;
+            return F;
+        end;
+
+        local Skel = {
+            Line(37, 22, 2, 50), Line(18, 36, 40, 2),
+            Line(17, 36, 2, 34), Line(57, 36, 2, 34),
+            Line(30, 72, 2, 46), Line(44, 72, 2, 46),
+            Line(30, 72, 16, 2),
+        };
+
+        local BoxParts = {};
+        for I = 1, 12 do
+            local F = Rect(Stage, 0, 0, 0, 0, Color3.new(1, 1, 1), 9);
+            F.Visible = false;
+            Library:Create('UIGradient', { Parent = F; Enabled = false; });
+            BoxParts[I] = F;
+        end;
+
+        local function Bar(Fill)
+            local Back = Rect(Stage, 0, 0, 3, 3, Color3.new(0, 0, 0), 9);
+            Back.Visible = false;
+            local F = Rect(Back, 0, 0, 3, 3, Fill, 10);
+            return Back, F;
+        end;
+
+        local HealthBack, HealthFill = Bar(Color3.fromRGB(80, 220, 80));
+        local ArmorBack, ArmorFill = Bar(Color3.fromRGB(70, 140, 255));
+
+        local function Text(Y, Str)
+            return Library:Create('TextLabel', {
+                AnchorPoint = Vector2.new(0.5, 0);
+                BackgroundTransparency = 1;
+                Font = Library.Font;
+                Position = UDim2.new(0.5, 0, 0, Y);
+                Size = UDim2.fromOffset(120, 14);
+                Text = Str;
+                TextSize = 13;
+                TextStrokeTransparency = 0;
+                TextStrokeColor3 = Color3.new(0, 0, 0);
+                Visible = false;
+                ZIndex = 11;
+                Parent = Stage;
+            });
+        end;
+
+        local NameLabel = Text(-16, 'Player');
+        local DistLabel = Text(BH + 2, '42m');
+
+        local Title = Library:CreateLabel({
+            BackgroundTransparency = 1;
+            Position = UDim2.fromOffset(4, 2);
+            Size = UDim2.fromOffset(80, 12);
+            Text = 'Preview';
+            TextSize = 11;
+            TextXAlignment = Enum.TextXAlignment.Left;
+            ZIndex = 12;
+            Parent = Inner;
+        });
+
+        local function Default(V, D) if V == nil then return D end return V end;
+
+        function Preview:Update(New)
+            local S = self.State;
+            if New then for K, V in next, New do S[K] = V end end;
+
+            local On = Default(S.Enabled, true);
+            local W, H = BW, BH;
+            local Thick = 2;
+
+            for I = 1, #BoxParts do BoxParts[I].Visible = false end;
+            if On and S.Box then
+                local Color1 = S.BoxColor or Color3.new(1, 1, 1);
+                local Color2 = S.BoxColor2 or Color1;
+                local Rects = {};
+                if S.BoxType == 'Corner' then
+                    local L = 18;
+                    Rects = {
+                        { 0, 0, L, Thick }, { 0, 0, Thick, L },
+                        { W - L, 0, L, Thick }, { W - Thick, 0, Thick, L },
+                        { 0, H - Thick, L, Thick }, { 0, H - L, Thick, L },
+                        { W - L, H - Thick, L, Thick }, { W - Thick, H - L, Thick, L },
+                    };
+                else
+                    Rects = {
+                        { 0, 0, W, Thick }, { 0, H - Thick, W, Thick },
+                        { 0, 0, Thick, H }, { W - Thick, 0, Thick, H },
+                    };
+                end;
+                for I, R in ipairs(Rects) do
+                    local F = BoxParts[I];
+                    F.Position = UDim2.fromOffset(R[1], R[2]);
+                    F.Size = UDim2.fromOffset(R[3], R[4]);
+                    F.BackgroundColor3 = Color1;
+                    local G = F:FindFirstChildOfClass('UIGradient');
+                    G.Enabled = S.BoxGradient and true or false;
+                    G.Color = ColorSequence.new(Color1, Color2);
+                    G.Rotation = 90;
+                    F.Visible = true;
+                end;
+            end;
+
+            local Used = { Left = 0, Right = 0, Top = 0, Bottom = 0 };
+            local function Place(Back, Fill, Pos, Frac, Color)
+                Pos = Pos or 'Left';
+                local Off = 5 + Used[Pos] * 5;
+                Used[Pos] = Used[Pos] + 1;
+                Fill.BackgroundColor3 = Color;
+                if Pos == 'Left' or Pos == 'Right' then
+                    Back.Size = UDim2.fromOffset(3, H);
+                    Back.Position = UDim2.fromOffset(Pos == 'Left' and -Off or W + Off - 3, 0);
+                    Fill.Size = UDim2.new(1, 0, Frac, 0);
+                    Fill.Position = UDim2.new(0, 0, 1 - Frac, 0);
+                else
+                    Back.Size = UDim2.fromOffset(W, 3);
+                    Back.Position = UDim2.fromOffset(0, Pos == 'Top' and -Off or H + Off - 3);
+                    Fill.Size = UDim2.new(Frac, 0, 1, 0);
+                    Fill.Position = UDim2.new(0, 0, 0, 0);
+                end;
+                Back.Visible = true;
+            end;
+
+            HealthBack.Visible = false;
+            ArmorBack.Visible = false;
+            if On and S.Health then Place(HealthBack, HealthFill, S.HealthPos, 0.75, S.HealthColor or Color3.fromRGB(80, 220, 80)) end;
+            if On and S.Armor then Place(ArmorBack, ArmorFill, S.ArmorPos, 0.5, Color3.fromRGB(70, 140, 255)) end;
+
+            NameLabel.Visible = On and S.Name and true or false;
+            NameLabel.TextColor3 = S.NameColor or Color3.new(1, 1, 1);
+            NameLabel.Position = UDim2.new(0.5, 0, 0, (S.Health and S.HealthPos == 'Top' and -21 or -16) - (S.Armor and S.ArmorPos == 'Top' and 5 or 0));
+            DistLabel.Visible = On and S.Distance and true or false;
+            DistLabel.TextColor3 = S.DistanceColor or Color3.new(0.8, 0.8, 0.8);
+            DistLabel.Position = UDim2.new(0.5, 0, 0, BH + 2 + (S.Health and S.HealthPos == 'Bottom' and 5 or 0) + (S.Armor and S.ArmorPos == 'Bottom' and 5 or 0));
+
+            local SkelColor = S.SkeletonColor or Color3.new(1, 1, 1);
+            for _, F in ipairs(Skel) do
+                F.BackgroundColor3 = SkelColor;
+                F.Visible = On and S.Skeleton and true or false;
+            end;
+
+            local Fill = On and S.Chams and (S.ChamsColor or Color3.fromRGB(255, 80, 80)) or BodyColor;
+            for _, F in ipairs(Body) do F.BackgroundColor3 = Fill end;
+        end;
+
+        Preview:Update({});
+
+        Groupbox:AddBlank(Info.BlankSize or 5);
+        Groupbox:Resize();
+
+        Library.ESPPreviews = Library.ESPPreviews or {};
+        Library.ESPPreviews[Idx or (#Library.ESPPreviews + 1)] = Preview;
+
+        return Preview;
+    end;
+
     function Funcs:AddDivider()
         local Groupbox = self;
         local Container = self.Container
