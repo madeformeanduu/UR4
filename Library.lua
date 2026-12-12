@@ -1,18 +1,18 @@
 --!native
 --!optimize 2
-InputService = game:GetService('UserInputService');
-TextService = game:GetService('TextService');
-CoreGui = game:GetService('CoreGui');
-Teams = game:GetService('Teams');
-Players = game:GetService('Players');
-RunService = game:GetService('RunService')
-TweenService = game:GetService('TweenService');
-RenderStepped = RunService.RenderStepped;
-LocalPlayer = Players.LocalPlayer;
-Mouse = LocalPlayer:GetMouse();
-HttpService = game:GetService('HttpService');
-UserInputService = InputService;
-ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
+local InputService = game:GetService('UserInputService');
+local TextService = game:GetService('TextService');
+local CoreGui = game:GetService('CoreGui');
+local Teams = game:GetService('Teams');
+local Players = game:GetService('Players');
+local RunService = game:GetService('RunService')
+local TweenService = game:GetService('TweenService');
+local RenderStepped = RunService.RenderStepped;
+local LocalPlayer = Players.LocalPlayer;
+local Mouse = LocalPlayer:GetMouse();
+local HttpService = game:GetService('HttpService');
+local UserInputService = InputService;
+local ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
 
 local function DetectMobile()
     local ok, p = pcall(function()
@@ -166,9 +166,15 @@ function _fetchMainlogo()
 end
 
 function EnsureLogoAsset()
-    if not isfolder("woodie") then makefolder("woodie") end
-    if not isfolder("woodie/assets") then makefolder("woodie/assets") end
-    if not isfolder(LogoAssetFolder) then makefolder(LogoAssetFolder) end
+    local Cache = getgenv().__RawrAssets
+    if not Cache then Cache = {}; getgenv().__RawrAssets = Cache end
+    if Cache[LogoAssetPath] then return Cache[LogoAssetPath] end
+
+    if not isfile(LogoAssetPath) then
+        if not isfolder("woodie") then makefolder("woodie") end
+        if not isfolder("woodie/assets") then makefolder("woodie/assets") end
+        if not isfolder(LogoAssetFolder) then makefolder(LogoAssetFolder) end
+    end
 
     if not isfile(LogoAssetPath) or #readfile(LogoAssetPath) == 0 then
         local data = _fetchMainlogo()
@@ -181,7 +187,10 @@ function EnsureLogoAsset()
         local GetCustomAsset = getcustomasset or getsynasset
         if GetCustomAsset then
             local aok, asset = pcall(GetCustomAsset, LogoAssetPath)
-            if aok then return asset end
+            if aok then
+                Cache[LogoAssetPath] = asset
+                return asset
+            end
         end
     end
 
@@ -875,14 +884,17 @@ function Library:SetBackgroundImage(Source, Transparency)
     Library.BackgroundImageTransparency = Transparency or Library.BackgroundImageTransparency or 0.5;
 
     local function Show(Image)
-        Label.Image = Image or '';
+        if Label.Image ~= (Image or '') then Label.Image = Image or '' end;
         Library:SetTransparencyProp(Label, 'ImageTransparency', (Image and Image ~= '') and Library.BackgroundImageTransparency or 1);
     end;
 
     if Source == nil or Source == '' then
+        Library.BackgroundImageSource = nil;
         Show(nil);
         return;
     end;
+
+    Source = tostring(Source);
 
     if Source == Library.BackgroundImageSource and Label.Image ~= '' then
         Show(Label.Image);
@@ -890,32 +902,59 @@ function Library:SetBackgroundImage(Source, Transparency)
     end;
     Library.BackgroundImageSource = Source;
 
-    Source = tostring(Source);
-    if Source:match('^%d+$') then
-        Show('rbxassetid://' .. Source);
-    elseif Source:match('^rbxassetid://') or Source:match('^rbxasset://') then
-        Show(Source);
-    elseif Source:match('^https?://') then
-        task.spawn(function()
+    local Cache = getgenv().__RawrAssets;
+    if not Cache then Cache = {}; getgenv().__RawrAssets = Cache end;
+    if Cache[Source] then
+        Show(Cache[Source]);
+        return;
+    end;
+
+    Library.BackgroundPending = Library.BackgroundPending or {};
+    if Library.BackgroundPending[Source] then return end;
+    Library.BackgroundPending[Source] = true;
+
+    task.spawn(function()
+        local Asset;
+
+        if Source:match('^%d+$') then
+            Asset = 'rbxassetid://' .. Source;
+        elseif Source:match('^rbxassetid://') or Source:match('^rbxasset://') then
+            Asset = Source;
+        elseif Source:match('^https?://') then
             local Send = request or http_request or (syn and syn.request);
-            if not (Send and writefile and getcustomasset) then return Library:Notify('Background image needs request, writefile and getcustomasset', 4) end;
+            if not (Send and writefile and getcustomasset) then
+                Library.BackgroundPending[Source] = nil;
+                return Library:Notify('Background image needs request, writefile and getcustomasset', 4);
+            end;
 
             local Name = 'rawr_bg_' .. tostring(#Source) .. '_' .. Source:gsub('%W', ''):sub(-24) .. '.png';
             if not (isfile and isfile(Name)) then
                 local Ok, Res = pcall(Send, { Url = Source, Method = 'GET' });
-                if not (Ok and Res and Res.Body and #Res.Body > 100) then return Library:Notify('Could not download the background image', 4) end;
+                if not (Ok and Res and Res.Body and #Res.Body > 100) then
+                    Library.BackgroundPending[Source] = nil;
+                    return Library:Notify('Could not download the background image', 4);
+                end;
                 writefile(Name, Res.Body);
             end;
 
-            local Ok, Asset = pcall(getcustomasset, Name);
-            if Ok and Source == Library.BackgroundImageSource then Show(Asset) end;
-        end);
-    elseif getcustomasset and isfile and isfile(Source) then
-        local Ok, Asset = pcall(getcustomasset, Source);
-        if Ok then Show(Asset) end;
-    else
-        Library:Notify('Background image not found', 3);
-    end;
+            local Ok, Id = pcall(getcustomasset, Name);
+            if Ok then Asset = Id end;
+        elseif getcustomasset and isfile and isfile(Source) then
+            local Ok, Id = pcall(getcustomasset, Source);
+            if Ok then Asset = Id end;
+        end;
+
+        Library.BackgroundPending[Source] = nil;
+
+        if not Asset then
+            return Library:Notify('Background image not found', 3);
+        end;
+
+        Cache[Source] = Asset;
+        pcall(function() game:GetService('ContentProvider'):PreloadAsync({ Asset }) end);
+
+        if Source == Library.BackgroundImageSource then Show(Asset) end;
+    end);
 end;
 
 function Library:GiveSignal(Signal)
